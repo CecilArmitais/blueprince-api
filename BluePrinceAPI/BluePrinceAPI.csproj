@@ -77,10 +77,21 @@
       Assembly-CSharp — Room, RoomDraftHelper, RoomDatabase, RoomTemplate
       PlayMaker       — PlayMakerFSM, Fsm, FsmVariables, FsmString,
                         FsmGameObject, FsmTemplate, PlayMakerArrayListProxy
+      Assembly-CSharp-firstpass
+                      — PathologicalGames.SpawnPool / PrefabPool. Unity compiles
+                        plugin-folder code into firstpass, which is why this is a
+                        separate assembly from Assembly-CSharp rather than part of
+                        it. FsmRef needs the pool registry: it is the game's own
+                        name for a pooled prefab, and 43% of FSM object references
+                        point at prefab assets that no transform path can address.
   -->
   <ItemGroup>
     <Reference Include="Assembly-CSharp">
       <HintPath>$(InteropRefPath)\Assembly-CSharp.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Assembly-CSharp-firstpass">
+      <HintPath>$(InteropRefPath)\Assembly-CSharp-firstpass.dll</HintPath>
       <Private>false</Private>
     </Reference>
     <Reference Include="PlayMaker">
