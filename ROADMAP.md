@@ -1,0 +1,484 @@
+# BluePrinceAPI — roadmap
+
+Scope, order of work, and things deliberately deferred. Game knowledge lives in
+`UnityExplorerClaude/games/blue-prince/`; this file is only about what this project
+builds and when.
+
+---
+
+## Status
+
+**Working and verified in game:**
+
+- Room definitions in JSON, loaded from a consumer's own plugin folder
+- Runtime room construction — prefab, engine, `RoomDatabase` record, pool membership
+- Automatic re-registration on every scene load, surviving day transitions
+- `Validate()` with 21/21 suite cases passing — broken definitions rejected, warnings fired,
+  and negative controls confirming each rule is discriminating rather than trigger-happy
+- `Room` component synthesis — walls, type, size, rotation flags
+- A consumer plugin with **zero interop references**
+
+- Custom doors from the game's own FSM templates — room-space placement, measured
+  collider geometry, `Door Code` as a trigger, hinge offset on the panel
+- The inactive-holder pattern (prefab `activeSelf=true` under an inactive
+  `DontDestroyOnLoad` parent), verified by two drafts in one day
+- Rotator vs wall-config validation
+- **AssetBundle loading** — `BundleLoader`, pump-driven, verified end to end: a mesh
+  authored in Unity, bundled, loaded at plugin start, and used as a door panel that
+  renders and hinges correctly in a drafted room
+- **A room ships as ONE bundle** — manifest, meshes, textures, materials and prefab,
+  registered with a single `RoomApi.AddFromBundle(path)`
+- **Prefab shells** — authored hierarchy and transforms survive the bundle intact
+- **Materials in the bundle** — verified against the game's Built-In pipeline, both by
+  internal prefab reference and by name lookup
+- **Doors: full anatomy** — panel, frame (mesh + jamb colliders), and handle, with
+  per-door `inset` / `offset` / `handleOffset`. Handle placement is free: the
+  door-model FSM finds it by `GetChild` and turns it with `iTweenRotateTo`, which has
+  no pivot field
+- **Every room shape** — dead end, straight, corner, T and 4-way, with the rotator
+  correspondence measured over 158 engines
+- **Pool compatibility validation** — shape for positional pools, category for thematic
+  ones; suite includes negative controls
+- **Schema 2** — five author-facing fields removed, four of them by DERIVING what an
+  author used to type twice. Verified in game 2026-07-29: both rooms register, draft,
+  place and walk, 21/21 suite, zero API errors
+- **Doors described by BEHAVIOUR** — one fixed template plus four continuous traits,
+  written into each door's own FSM copy. Verified 2026-07-29: every door reports
+  `5 tunable action(s) matched`, and a door asking for a handle that STAYS turned
+  (`handleReturnRotation == handleRotation`, which no stock template offers except by
+  deleting a state) wrote all three rotation sites and behaves that way in game
+- **Walkability measured, not synthesised** — the exporter casts 49 rays over the
+  footprint against the room's own colliders instead of generating a floor slab
+- **Validation costs one scene scan, not 47** — the name-collision gate was walking
+  143k transforms twice per validation, 23 validations per launch, ~10 s. A single
+  name census answers all of them: measured 352 ms, one build per scene, 21/21 suite
+  still passing. Nothing was cut
+
+---
+
+## Current scope
+
+**Doors ship as part of the mod's own asset bundle** — or as JSON-described
+primitives during early testing, which is how they were proven.
+
+Everything needed for that is established: the room-space door convention, the
+collider table, `Door Code` as a trigger, the hinge offset, and template attachment
+by name. What a room author supplies is geometry; the API supplies structure, wiring
+and validation.
+
+## Next
+
+Everything that previously sat here is done. Kept as a record of what was resolved and
+why, because two items were closed by a design decision rather than by being built:
+
+1. ~~**Registration lifecycle**~~ — **DONE and verified in game.** `Load(activate:)`,
+   `Add` / `AddImmediately` / `AddToday` / `Remove` / `RemoveImmediately` /
+   `RemoveToday`, plus `RoomOverride`. Confirmed live across three in-game days:
+   load-inactive stays out of all pools, `AddToday` applies mid-day and lapses
+   overnight, `AddImmediately` applies *and* persists, and the drafting system honours
+   pool additions made mid-day.
+2. ~~**`RemoveRoom`**~~ — **obsolete, not built.** A loaded-but-inactive room costs one
+   inactive GameObject and is invisible to the game: no pool entry, no database record.
+   Full teardown buys nothing and the ordered engine/record teardown it needed was the
+   riskiest thing on the list. Removal means "stop being a draft candidate", which
+   `RemoveImmediately` does.
+3. ~~**Manifest and `AddRoom(bundlePath)`**~~ — **DONE.** A room ships as one bundle
+   carrying its manifest, meshes, textures, materials and prefab. Multi-room bundles
+   work: every TextAsset is scanned and anything with `engineName`/`prefabName` is
+   accepted.
+4. ~~**Room geometry beyond doors**~~ — **DONE via prefab shells**, which carry
+   arbitrary authored hierarchy with transforms intact.
+5. ~~**The special-cased floor**~~ — **removed, not fixed.** It was the last piece of
+   geometry the API synthesised, from a mesh name, a toggle and a slab size. It only
+   ever helped a room with *no* contents, and fought one that had its own; an author
+   whose floor is part of a single room-shell mesh should not have to carve a piece out
+   and name it "floor". What actually mattered was never the slab, it was **collision** —
+   a room you fall through drops you into the next day, silently. So the exporter
+   measures walkability directly: 49 downward raycasts over the footprint against the
+   room's own colliders, refusing an export with none and warning below 90% coverage.
+   That checks the real property instead of substituting for it.
+
+Two things are worth doing but block nothing:
+
+- **Consumer-facing docs for the lifecycle API.** The exporter's users need it anyway.
+- **Suite coverage for the activation methods.** They are currently proven by a
+  one-shot lifecycle test and a live bridge session, not by the standing suite — which
+  is what would catch a regression later.
+
+One known wart: `activate` is a **per-bundle** flag, not per-room. A mod shipping three
+rooms where one is conditional loads all three inactive and calls `Add` on two.
+
+### Schema 2 — five author-facing fields removed
+
+Shipped together, because they are one idea: **a field an author cannot get wrong is
+better than a field the validator checks.** Each of these was a value the author typed
+that could disagree with another value the author typed, with no runtime complaint.
+
+| was | now | what it removes |
+|---|---|---|
+| `engineName`, `prefabName`, `roomName` | derived from `name` and `id` | The game keeps the room's name in four places and maintains an `upper(ROOM NAME) == object name` invariant that nothing enforces. Four fields meant four chances to write four different names. |
+| `rarity` | derived from `baseRarity` | They are the room's *current* rarity and its *authored tier*. Independent fields allowed a card displaying one tier while the room drew from another's pools. |
+| `doorFsm`, `doorModel`, `deadEndFinder` | fixed constants + door **traits** | See below. |
+| `poolWeight` | `roomCount` | Same value, honest name: a pool is a list, so this is a count of entries in it. |
+| `floor` block | gone | See item 5 above. |
+
+`schemaVersion` is 2 and a version-1 manifest is **refused**, not migrated. Half of the
+dropped fields would be silently ignored and the room would ship under default names
+colliding with every other v1 room — a loud failure is strictly better.
+
+### Doors are described by BEHAVIOUR, not by template name — DONE
+
+An author used to pick a door from eight stock template names. Surveying all eight
+showed the names promise a choice they do not deliver: **six of the seven hinged
+templates are mechanically and audibly identical** — same 88° swing over 2.5s, same 36°
+handle turn, same clips, same knock, same cheat-tab fast-open — differing only in volume
+floats and 0.3s of handle timing.
+
+So the API always attaches `Basic Door B` and retunes *that door's own copy* of the FSM
+from four traits: `handleRotation`, `handleReturnRotation`, `openVolume`, `lockedVolume`.
+That is a strictly **larger** space than the eight names covered, since the values are
+continuous — a handle that stays turned is `handleReturnRotation == handleRotation`,
+which no stock template offers except by deleting a state.
+
+Safe because **FSM instance data is per-instance, not shared with the template** —
+verified by writing a sentinel into one door's tween and re-reading two stock doors on
+the same template, both unchanged. Without that result this approach would retune every
+door in the game.
+
+The two genuinely distinct templates are both excluded, and neither is a loss:
+`port-door` is the Pump Room valve, and `Security Door` is not hinged at all — 11 states,
+zero tweens, no handle, with `Door SLide` / `Key Reader` / `Keycard Light Controller`
+machinery we cannot reach. See *Advanced custom doors* below.
+
+**Targets are found by property, never by index.** The handle tween is the one rotating
+about Z (the panel's is about Y); the open sound is the `PlayRandomSound` (the game
+alternates two clips) and the locked rattle the single-clip `PlaySound`. An index-based
+pick that guessed wrong would rotate the *panel* 36° — a door stuck ajar, with nothing
+logged. `DoorTuner` reports every field it writes, before and after, and warns loudly
+when it matches nothing.
+
+## Next up — the exporter
+
+**A room mod keeps its own DLL.** An earlier draft floated making the API scan a folder
+so a mod could be a bundle with no code. That is wrong for this project: almost every
+mod wants custom mechanics, and things like "register this room only once the player
+has reached day N" cannot live in a manifest. The DLL is the mod; the API's job is to
+make writing it standard. The exporter therefore emits a bundle for that DLL to
+consume, not a self-installing artifact.
+
+A room author wants to place things *visibly, in context* — a door needs its wall
+opening to line up, and a coin or gem needs to be seen where it will actually sit.
+But most of those things cannot ship inside the prefab: doors need `PlayMakerFSM`
+wiring to live game templates, and item placements are manifest entries, not
+geometry. So today the author positions something in Unity, deletes it, and retypes
+its coordinates into JSON — **two sources of truth for one fact**, which is the exact
+failure mode that produced the stale-bundle deploy (project bundle and build output
+disagreed, and the deploy reported success).
+
+The proposal is a custom exporter as the single build step. It would:
+
+1. Take the complete authored room, doors and item placements included.
+2. Strip the objects that must not ship as geometry.
+3. Convert each into its manifest entry — a door into a `doors[]` record with
+   direction, inset and offset read off its transform; an item into a placement
+   marker.
+4. Emit prefab, manifest and bundle together, already consistent.
+
+**The API never sees the difference.** That is the point: this is an authoring-side
+convenience built on the existing manifest, not a new runtime path, so it can be
+added whenever without a breaking change.
+
+Generalises beyond doors — anything the author wants to see in place but ship as
+data. Items are the next such case.
+
+---
+
+## Known issues
+
+### ~~Asset names are a single global namespace~~ — FIXED
+
+Assets are now filed as **`bundleName:assetName`**, the bundle's own
+`AssetBundle.name` being the scope. Two mods can each ship a `DoorPanel` without one
+silently rendering the other's geometry.
+
+Resolution order for a bare name in a manifest:
+
+1. **Explicit qualification** (`otherMod:DoorPanel`) — exact, no fallback.
+2. **The room's own bundle** — a manifest carries `SourceBundle`, set by the loader
+   and never by the author, since it is the room's namespace.
+3. **Global** — and this step **REFUSES when more than one bundle offers the name**,
+   logging both candidates. Picking arbitrarily is the silent-wrong-asset failure the
+   scoping exists to remove, and it would look identical to success at the call site.
+
+Two bundles claiming the same `AssetBundle.name` are rejected at load with both file
+paths named — the namespace cannot be ambiguous.
+
+Still scoped globally, and still fine: room `id`, `engineName`, `prefabName`. Those
+already fail loudly (`FindById` refuses; the validator catches live-scene collisions).
+
+## Deferred
+
+### Dead-end AUTOMATION stops at the markers — decided, not pending
+
+Two different things share the name, and only one is automated:
+
+- **Dead-end MARKERS** — the `<DIR> DeadEnd` objects on every side that is not a door,
+  carrying the `deadend` tag a neighbour's `FindClosest` searches for. **Automated.**
+  They are derivable from the wall configuration with no judgement involved, and
+  omitting one leaves a neighbouring doorway opening into a wall.
+- **Dead-end ROOMS** — one door, no other exits, and `DEADEND LIST` membership.
+  **Deliberately NOT automated.** A room's shape and its pool membership are an
+  authoring decision, and inferring "you have one door, so you must want DEADEND LIST"
+  takes that decision away. Too much automation risks hurting creativity.
+
+`isDeadEnd` likewise stays an explicit field rather than being derived from door count.
+The game derives it from pool membership rather than from wall configuration, so a
+derived value would disagree with the game's own notion in exactly the cases an author
+was being deliberate.
+
+Recorded because both were settled by decision rather than by being built, and an
+unrecorded decision gets re-argued.
+
+### The exporter does not check authored door-part PLACEMENT
+
+The exporter reads mesh and material off a door marker's `Panel` / `Frame` / `Handle`
+children, but not their positions — the runtime rebuilds the stock skeleton and those
+objects supply art for it. So an author who drags the panel somewhere else sees it move
+in the scene and ships something that ignores the move.
+
+Mitigated, not solved: `BpDoor`'s gizmo draws the doorway and the handle at the
+positions that will actually ship, so the discrepancy is visible rather than hidden.
+
+What is missing is the numeric check — warn when an authored child sits far from where
+it will land. It needs the composed `Door Code` → `Door Quads` transform chain
+duplicated in the authoring package, and the constants derived on paper were not
+trusted: warnings that fire on correct rooms train authors to ignore warnings, which
+costs more than the check gains. Do it by reading the shipped transforms out of a live
+built door, not by composing them by hand.
+
+### Utility and mechanic pools are not validated
+
+`CheckPoolShape` and `CheckPoolCategory` cover the two families whose membership rules
+were actually established:
+
+- **Positional** (`CORNER*`, `*PIERCE*`, `EDGECREEP*`, `EDGE ADVANCE/RETREAT*`,
+  `FRONT*`, `CENTER*`) — validated on door topology.
+- **Category** (`HALLWAYS LIST`, `BEDROOMS LIST`, `RED/GREEN ROOMS LIST`, `SHOPS LIST`,
+  `OUTER ROOMS`, `TIME ROOMS`, `BLUEPRINTS`, `BLACKPRINTS`, `DEADEND LIST`) —
+  validated on the room's `typeText`.
+
+The remaining ~30 pools are **deliberately unchecked**: `SILVER KEY LIST 2/3/4`,
+`MirrorRooms`, the `LIBRARY` family, `Berry Pick`, `DOWSING NOMBOS`,
+`DROPTARGET 1 ROOMS`, `DUCT ROOMS`, `DEADEND PRIORITY REMOVAL`, `NO DOUBLE DOWNS`,
+`NO SPECIAL ROOMS`, `STANDALONE ARRAY`, `PATIO MORNING`, `RARITY BUMP MAJOR/MINOR`,
+`Rooms in House`, `Drafting Studio UI`, `4WAY LIST`, `AQ LIST`, `Demo Drafts`,
+`CLASSROOMS`, `GEAR ROOMS`.
+
+These gate game MECHANICS rather than map geometry, and what a wrong membership would
+*do* is unknown — so there is no defensible warning text yet. Two patterns were
+measured and are worth starting from:
+
+- **`SILVER KEY` pools exclude dead ends** — 3 of 97 memberships, against ~29 expected
+  at the population rate.
+- **The `LIBRARY` family excludes `BaseRarity 1` outright** — 0 of 112.
+- `CLASSROOMS` and `GEAR ROOMS` map to no observed category name at all.
+
+Adding a rule here needs the mechanic understood first, not just the composition
+counted. A warning that names a constraint without knowing its consequence is worse
+than none.
+
+## Long term
+
+### Custom FSM support — prerequisite for everything below
+
+Today a custom door borrows one of the game's FSM templates and we tune its values
+on the instance. That is enough for hinged doors and nothing else, because ALL door
+motion lives in that FSM.
+
+An FSM cannot be authored in a bundle: a `PlayMakerFSM` is a MonoBehaviour and would
+need a matching script identity the authoring project does not have - the same
+constraint that forces authoring markers to be stripped at export.
+
+The viable shape is **synthesis at runtime from a declarative description**, and we
+already do a limited version of it: `CreateEngine` builds a `PlayMakerFSM` from
+scratch, including an initialised `Fsm`, empty state array and typed variable arrays.
+Extending that to states, actions and transitions is a much larger job but not a new
+category of problem.
+
+Worth knowing before starting: `SetFsmTemplate` NREs on a fresh `PlayMakerFSM` unless
+an initialised empty `Fsm` is assigned first, and empty arrays are required where null
+would seem natural.
+
+### Animated materials — nothing today, and the shape is known
+
+There is no animation support of any kind: no `Animator`, no `AnimationClip`, no
+material property driven over time. A room's art is whatever its textures are at load.
+
+The obvious first case is a sprite flipbook — the flames in a pixel-art room, a
+flickering lamp — and it does NOT need Unity's animation system. The API already runs a
+`ScenePump` MonoBehaviour every frame and already synthesises components at runtime, so
+this is a small component that swaps `mainTexture` across N frames at a fixed interval,
+plus a manifest block naming the frames and the rate.
+
+Note what CANNOT work, so it is not attempted: shipping the animator in the bundle. A
+`MonoBehaviour` needs a matching script identity the authoring project does not have —
+the same constraint that forces authoring markers to be stripped at export. Whatever
+drives the animation has to be synthesised on our side, exactly as `Room` and
+`PlayMakerFSM` are.
+
+Unverified and worth checking first: whether a built-in `Animator` plus an
+`AnimationClip` asset survives a bundle round-trip. `Animator` is a Unity component
+rather than a game type, so it might — and if it does, it is a much larger capability
+than a flipbook for no extra work.
+
+### Item placement in a room — the next exporter case, and not built
+
+Rooms can ship geometry. They cannot ship ITEMS: a coin, a gem, a key, or a sword on a
+pedestal. An author wants to position one visibly, in context, but an item is a manifest
+entry rather than geometry, which is precisely the split the exporter exists to bridge —
+the same pattern already working for doors, where a marker becomes a `doors[]` record
+read off its transform.
+
+So the authoring half is a solved shape: a `BpItem` marker, stripped at export, becoming
+a placement record. What is NOT established is the runtime half — what the game's items
+actually are, whether they are prefabs, Addressables content or FSM-driven spawns, and
+whether one can be created outside the room that owns it. That research has not been
+done, and it gates everything else here.
+
+### Window support — research first
+
+`WallType.Window` already exists and is already handled at the edges: the validator
+accepts it, and dead-end markers are created for Window sides as well as Closed ones
+(measured on `Parlor`, which declares `NWindow`/`EWindow` and carries `N DeadEnd` and
+`E DeadEnd` — the rule is "every side that is not a Door").
+
+What is NOT established is anything about the window itself: whether the game builds
+geometry for one, whether an FSM is involved, whether a window affects placement
+legality or line-of-sight, and whether the positional pools treat a Window side as open
+or closed. None of that is guessable from the wall enum.
+
+So this is a research task before it is a feature, and it should follow the same shape
+that worked for doors: survey every stock room declaring a Window, dump the object
+hierarchy on that side, and find what differs from a Closed side. Marker support
+(`BpWindow`, or a mode on `BpDoor`) is the easy part and comes last.
+
+### Advanced custom doors
+
+**Depends on custom FSM support.** Everything a door does mechanically is in its FSM,
+so a door that moves differently needs an FSM we wrote.
+
+What the current design covers, without any of this: hinged doors, with author control
+over `handleRotation`, `handleReturnRotation`, `openVolume` and `lockedVolume`. That is
+enough to reproduce every stock hinged model including `port-door`'s valve wheel - see
+the survey in `room-anatomy.md`, which found six of the seven hinged templates
+mechanically identical.
+
+What it cannot do, and what this entry is for:
+
+- **Sliding doors** - the stock `Security Door` slides, but its geometry
+  (`Door SLide`, `Key Reader`, `Keycard Light Controller`) is per-room Addressables
+  content we cannot reference, so it is excluded rather than offered.
+- **Blast doors** - two panels parting, which needs two animated children rather than
+  one panel plus a handle.
+- **Doors that rotate out of the way** - lifting, pivoting overhead, retracting.
+- **Panel swing tuning** - angle and duration are `y 88` over `2.5s` on every stock
+  model. Deliberately NOT exposed for now: it is the same mechanism as the handle
+  values and carries no extra risk, but every stock door agrees on it, and it belongs
+  with the wider door work rather than as a lone extra field.
+- **Custom interaction** - anything beyond open/locked/knock.
+
+Note the FSM instance data is **per-instance, not shared with the template** - verified
+by writing a sentinel into one door's tween and confirming two stock doors on the same
+template were unaffected, then restoring. So per-door tuning is safe and does not
+retune the game's own doors.
+
+## Stretch goals
+
+### Save-aware activation — persist IsActive, per save slot
+
+**The gap.** `RoomHandle.IsActive` lives in a static list in this assembly. It survives
+day transitions (same process) but **not quitting the game**. A mod that activates a
+room on day 12 loses that the moment the player closes the game.
+
+**And it is worse than "forgets".** The game's own unlocks are **per save slot** — the
+flags live in `LOAD 3` / `LOAD 4` FSMs under `UI OVERLAY CAM`, 224 bools each, one
+store per slot. A process-global `IsActive` is therefore wrong in a specific, quiet
+way: a room unlocked in slot 1 would also be active in slot 2. Silent cross-save
+leakage is exactly the failure class this project designs out, so slot-keying is not
+optional polish — it is the requirement.
+
+**Do NOT write into the game's store.** It is a fixed, enumerated schema of named
+bools that the save serialiser knows about. Adding a 225th variable bets on the save
+code round-tripping a name it has never seen. Every way that fails is silent: the flag
+is dropped on save, or the save stops loading in vanilla, or a later patch adds a real
+flag that collides. We keep our own store; it cannot corrupt anyone's save.
+
+**DO read from it.** Gating a custom room on real player progress —
+"activate once `Conservatory Added` is true" — is read-only, needs no schema change,
+and is precisely what the deferred/conditional registration API exists for. This is
+the half of the game's system worth using.
+
+Rough shape: a JSON sidecar keyed by save slot, written on activation change and read
+when a slot is loaded, restoring each handle's `IsActive` and `Override`.
+
+**Unverified, and to check first:** whether the `LOAD n` FSMs are the live run state or
+the load menu's copy of it, and how they reach disk. Every flag read `False` while a
+permanent-add prompt was on screen, which is consistent with either reading. The test
+is cheap — accept a permanent addition, then re-read.
+
+**Rarity shifting belongs here too.** A room's `RARITY` string is not a constant: the
+game shifts it at runtime and records each change through `Record_RarityShift` into a
+`Rarity Shifts` hashtable that `SAVE SYSTEM` persists. Custom rooms cannot participate
+today, and the reason is exactly the gap above — we rebuild the engine object on every
+scene load and rewrite `RARITY` from the manifest, so any shift the player earned is
+silently reverted the next morning. `RoomDefinition.Rarity` is therefore derived from
+`BaseRarity` and not authorable, which makes the broken state unrepresentable rather
+than merely undocumented.
+
+Fixing it needs the same machinery as slot-keyed `IsActive`: read the persisted shift
+for this room in this slot, and write `RARITY` from that instead of from the manifest —
+falling back to `BaseRarity` when no shift is recorded. Do this in the same pass, not
+before it; a rarity store that is not slot-keyed leaks across saves the same way.
+
+
+### Game-asset reference in the editor — VERIFIED, ships with the exporter
+
+**Confirmed working 2026-07-28.** The Unity Editor can read Blue Prince's own
+Addressables bundles directly, so an author can align against real geometry instead of
+positioning invisible markers. Method and caveats:
+[reading-game-bundles-in-unity-editor.md](../../UnityExplorerClaude/research/reading-game-bundles-in-unity-editor.md).
+
+Three things make it work, two of them non-obvious:
+
+- Editor Unity version must equal the game's (`6000.0.58f2`); bundles are plain
+  unencrypted `UnityFS`.
+- **Load the `*_monoscripts_*.bundle` first.** It reports zero assets and is still
+  mandatory — it was the single variable between `null` and a bound container.
+- **Stub the container type** (`AddressablesMeshData`) outside any asmdef so it lands
+  in `Assembly-CSharp`. Without it every load route returns nothing, silently.
+
+Meshes come back `isReadable=True`, so the GPU-readback path a runtime extractor would
+have needed is not required.
+
+**This replaces the runtime mesh-extraction tool** that used to sit here. That plan was
+built on premises this disproves: it assumed extraction had to happen live, that
+residency limited what was reachable, and that readability would be the hard part.
+
+**Display only, structurally.** Reference assets are held by a component storing
+strings, resolved at editor load, never saved into the project, and stripped at export
+by the same pass that strips authoring markers — so no game-owned asset can reach a
+distributed bundle. The tool ships no game data; it points at the user's own install.
+
+**Known limit:** room meshes are baked per lighting layer, not per prop. Individual
+door panels, coins and gems are NOT in the rooms containers. Where they live is
+unverified — the `atelier` / `underground` / `estateterrains` bundles and
+`resources.assets` are the places to look.
+
+---
+
+## Abandoned
+
+- **Reusing a stock room's Addressables mesh data for a custom room.** Registers fine,
+  softlocks on draft. Recorded in `room-loader-design.md` with what was tried.
+- **Scene-load hooks and persistent loading inside Bridge.** Out of scope by design —
+  Bridge is an investigation tool, and that is what this project is for.

@@ -1,0 +1,100 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    BluePrinceAPI — BepInEx 6 IL2CPP plugin.
+
+    Framework / nullable / usings settings live in ..\Directory.Build.props so
+    they stay identical across any future projects in this solution.
+
+    EVERY reference below is Private=false. BepInEx supplies these at runtime;
+    shipping a second copy next to the plugin produces type-identity mismatches
+    that present as "reflection returns wrong values" rather than as a clean
+    load error. Do not change this without a specific reason.
+  -->
+
+  <PropertyGroup>
+    <AssemblyName>BluePrinceAPI</AssemblyName>
+    <RootNamespace>BluePrinceAPI</RootNamespace>
+    <Version>0.1.0</Version>
+  </PropertyGroup>
+
+  <!-- Il2CppInterop.Runtime 1.5.1 — compile-time only; BepInEx provides it. -->
+  <ItemGroup>
+    <PackageReference Include="Il2CppInterop.Runtime" Version="1.5.1">
+      <Private>false</Private>
+      <ExcludeAssets>runtime</ExcludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <!-- BepInEx host. -->
+  <ItemGroup>
+    <Reference Include="BepInEx.Core">
+      <HintPath>$(BepInExRefPath)\BepInEx.Core.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="BepInEx.Unity.IL2CPP">
+      <HintPath>$(BepInExRefPath)\BepInEx.Unity.IL2CPP.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="BepInEx.Unity.Common">
+      <HintPath>$(BepInExRefPath)\BepInEx.Unity.Common.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+
+  <!-- Unity, unhollowed. -->
+  <ItemGroup>
+    <Reference Include="UnityEngine">
+      <HintPath>$(InteropRefPath)\UnityEngine.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.CoreModule">
+      <HintPath>$(InteropRefPath)\UnityEngine.CoreModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Il2Cppmscorlib">
+      <HintPath>$(InteropRefPath)\Il2Cppmscorlib.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <!-- BoxCollider, for the optional room floor. Colliders are not in
+         CoreModule. -->
+    <Reference Include="UnityEngine.PhysicsModule">
+      <HintPath>$(InteropRefPath)\UnityEngine.PhysicsModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <!-- AssetBundle / AssetBundleCreateRequest / AssetBundleRequest. Also its
+         own module, not CoreModule. Only the ASYNC APIs are usable on this
+         stack; see BundleLoader. -->
+    <Reference Include="UnityEngine.AssetBundleModule">
+      <HintPath>$(InteropRefPath)\UnityEngine.AssetBundleModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+
+  <!--
+    Game assemblies. These are why the project references the install directly
+    rather than a vendored copy:
+      Assembly-CSharp — Room, RoomDraftHelper, RoomDatabase, RoomTemplate
+      PlayMaker       — PlayMakerFSM, Fsm, FsmVariables, FsmString,
+                        FsmGameObject, FsmTemplate, PlayMakerArrayListProxy
+  -->
+  <ItemGroup>
+    <Reference Include="Assembly-CSharp">
+      <HintPath>$(InteropRefPath)\Assembly-CSharp.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="PlayMaker">
+      <HintPath>$(InteropRefPath)\PlayMaker.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+
+  <!--
+    Deliberately NOT referenced yet:
+      0Harmony — nothing is patched. The room pipeline is sceneLoaded plus
+                 object construction. Add it when an interception is actually
+                 needed, not before.
+    The smallest reference set means fewer things that can be subtly wrong.
+  -->
+
+</Project>

@@ -1,0 +1,23 @@
+﻿
+Microsoft Visual Studio Solution File, Format Version 12.00
+# 
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "BluePrinceAPI", "BluePrinceAPI\BluePrinceAPI.csproj", "{BD65A1D6-27FB-4777-BDE0-B5AB3C66DA96}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "RoomLab", "RoomLab\RoomLab.csproj", "{81136E80-7A3F-44B6-9319-11CD68B42C71}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
+		Release|Any CPU = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{BD65A1D6-27FB-4777-BDE0-B5AB3C66DA96}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{BD65A1D6-27FB-4777-BDE0-B5AB3C66DA96}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{BD65A1D6-27FB-4777-BDE0-B5AB3C66DA96}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{BD65A1D6-27FB-4777-BDE0-B5AB3C66DA96}.Release|Any CPU.Build.0 = Release|Any CPU
+		{81136E80-7A3F-44B6-9319-11CD68B42C71}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{81136E80-7A3F-44B6-9319-11CD68B42C71}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{81136E80-7A3F-44B6-9319-11CD68B42C71}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{81136E80-7A3F-44B6-9319-11CD68B42C71}.Release|Any CPU.Build.0 = Release|Any CPU
+	EndGlobalSection
+EndGlobal

@@ -1,0 +1,53 @@
+<Project>
+
+  <!--
+    Shared build properties for BluePrinceAPI.
+
+    GameDir is the ONE path that changes between machines. Override it without
+    editing this file:
+        dotnet build -p:GameDir="D:\Games\Blue Prince"
+
+    Every reference in the csproj resolves through BepInExRefPath / InteropRefPath,
+    so repointing GameDir repoints the whole reference set.
+  -->
+
+  <PropertyGroup>
+    <GameDir Condition="'$(GameDir)' == ''">C:\Program Files (x86)\Steam\steamapps\common\Blue Prince</GameDir>
+    <BepInExRefPath Condition="'$(BepInExRefPath)' == ''">$(GameDir)\BepInEx\core</BepInExRefPath>
+    <InteropRefPath Condition="'$(InteropRefPath)' == ''">$(GameDir)\BepInEx\interop</InteropRefPath>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <TargetFramework>net6.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <OutputType>Library</OutputType>
+
+    <!--
+      BepInEx 6 IL2CPP here is CoreCLR, which is what makes net6.0 correct.
+      net472 is the BepInEx 5 / Mono answer and will not load.
+    -->
+
+    <!--
+      Both OFF deliberately.
+
+      Nullable: the interop assemblies carry inconsistent nullability annotations.
+      The previous incarnation of this project had to ship NullableAttribute
+      polyfills to compile against them. Disabling removes the problem class
+      rather than patching around it.
+
+      ImplicitUsings: implicit System.Linq et al collide with Il2Cpp types in
+      confusing ways. Be explicit about what is in scope.
+    -->
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+
+    <!-- Interop assemblies are not signed or reference-clean. Without this the
+         real warnings drown in duplicate-type and version-conflict noise. -->
+    <NoWarn>$(NoWarn);CS0436;MSB3277</NoWarn>
+
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <DebugType>portable</DebugType>
+    <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
+  </PropertyGroup>
+
+</Project>

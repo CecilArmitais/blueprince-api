@@ -1,0 +1,588 @@
+using System.Collections.Generic;
+using System.IO;
+using System.Reflection;
+using BepInEx;
+using BepInEx.Unity.IL2CPP;
+using BluePrinceAPI;
+
+namespace RoomLab
+{
+    /// <summary>
+    /// RoomLab — BluePrinceAPI's first consumer, and its only outside-in test.
+    ///
+    /// Everything here is throwaway: probes, assertions and one scratch room.
+    /// Machinery that a shipped mod would need belongs in BluePrinceAPI, not
+    /// here. RoomLab has no privileged access to the API and must never be
+    /// given any — if something below cannot be written without reaching into
+    /// API internals, that is a finding about the API's public surface.
+    /// </summary>
+    [BepInPlugin(Guid, Name, Version)]
+    [BepInDependency(BluePrinceAPI.PluginInfo.Guid)]
+    public sealed class Plugin : BasePlugin
+    {
+        public const string Guid    = "com.cecilarmitais.roomlab";
+        public const string Name    = "RoomLab";
+        public const string Version = "0.1.0";
+
+        private RoomDefinition _scratch;
+        private bool _ranOnce;
+        private bool _boostExported;
+        private bool _boostZelda;
+        private static int _cloneSeq;
+
+        public override void Load()
+        {
+            Log.LogInfo($"{Name} {Version} loading ({Guid})");
+
+            // --- Probe 1: is the API's public surface reachable at all? ------
+            // Reading a const across an assembly boundary is inlined at compile
+            // time, so this alone proves nothing at runtime. Read something the
+            // API computes instead.
+            var apiVersion = BluePrinceAPI.PluginInfo.Version;
+
+            // --- Probe 2: did [BepInDependency] actually order Load()? -------
+            // HardDependency is supposed to guarantee BluePrinceAPI.Load() has
+            // completed before we get here. "Supposed to" is not "observed to".
+            var apiReady = BluePrinceAPI.Plugin.IsLoaded;
+
+            if (apiReady)
+            {
+                Log.LogInfo(
+                    $"load-order probe OK: BluePrinceAPI {apiVersion} reports IsLoaded " +
+                    "before RoomLab.Load() ran. [BepInDependency] ordering confirmed.");
+            }
+            else
+            {
+                Log.LogError(
+                    $"load-order probe FAILED: BluePrinceAPI {apiVersion} is referenced " +
+                    "and resolved, but IsLoaded is false at RoomLab.Load(). " +
+                    "[BepInDependency] did NOT order initialisation. Do not trust any " +
+                    "API call made during a consumer's Load() until this is understood.");
+            }
+
+            // --- ONE CALL ----------------------------------------------------
+            // The bundle carries the room's manifest, both meshes and the card
+            // icon. There is no sidecar JSON and no separate registration step:
+            // this is the whole integration surface for a room mod.
+            var bundlePath = Path.Combine(PluginFolder(), "bundles", "blueprince-doors");
+            Log.LogInfo($"registering rooms from '{bundlePath}'");
+            // INACTIVE on purpose for the lifecycle test: the room is loaded
+            // (bundle, prefab, handle) but joins no pool until asked. That is the
+            // state a conditional room sits in until its unlock fires.
+            RoomApi.LoadFromBundle(bundlePath, activate: false);
+
+            // ACCEPTANCE TEST for the Unity exporter: a room authored entirely in
+            // the editor, exported by the RoomTools package, and loaded here with
+            // no hand-written manifest anywhere in the chain. Active from the
+            // start, unlike the scratch room, because the point is to see it
+            // drafted rather than to drive its lifecycle.
+            var exported = Path.Combine(PluginFolder(), "bundles", "example_room");
+            if (File.Exists(exported))
+            {
+                Log.LogInfo($"registering EXPORTER-BUILT room from '{exported}'");
+
+                // INACTIVE, then activated below with a boost. Loading it active
+                // would apply it at the packaged weight of 1 before there is any
+                // chance to override, and a room already applied this scene is
+                // not re-applied - so the boost would not land until tomorrow.
+                RoomApi.LoadFromBundle(exported, activate: false);
+                _boostExported = true;
+            }
+            else
+            {
+                Log.LogWarning($"exporter-built bundle not found at '{exported}'; skipping it.");
+            }
+
+            // THE ZELDA CAVE - a real authored room, and the first DEAD END built
+            // through this pipeline. Loaded inactive then boosted below for the
+            // same reason as the example room.
+            //
+            // Boosting matters more here than anywhere: a dead end joins
+            // DEADEND LIST, which already holds 31 stock rooms, so at the
+            // packaged roomCount of 1 the odds of drawing it are about 1 in 32
+            // per dead-end slot. Testing at 1 would make "did the geometry work"
+            // indistinguishable from "did not come up yet" for several in-game
+            // days. The BUNDLE still ships at 1.
+            var zelda = Path.Combine(PluginFolder(), "bundles", "zelda_cave");
+            if (File.Exists(zelda))
+            {
+                Log.LogInfo($"registering ZELDA CAVE (dead end) from '{zelda}'");
+                RoomApi.LoadFromBundle(zelda, activate: false);
+                _boostZelda = true;
+            }
+            else
+            {
+                Log.LogWarning($"zelda_cave bundle not found at '{zelda}'; skipping it.");
+            }
+
+            RoomApi.DraftSystemReady += OnDraftSystemReady;
+
+            Log.LogInfo("RoomLab ready; waiting for a scene with a draft system.");
+        }
+
+        private void OnDraftSystemReady(string sceneName)
+        {
+            if (_ranOnce) return;
+
+            // The API registers bundle rooms itself now — RoomLab does not
+            // discover manifests or call Add. If nothing is registered yet the
+            // bundle is still loading; say so rather than reporting a failure.
+            if (RoomApi.Rooms.Count == 0)
+            {
+                Log.LogWarning(
+                    $"scene '{sceneName}': draft system ready but no rooms registered yet — " +
+                    "the bundle had not finished loading. Skipping the validation suite this scene.");
+                return;
+            }
+
+            _ranOnce = true;
+
+            // BY ID, not by index. Two bundles are loaded now and drain order is
+            // not guaranteed, so Rooms[0] could be either - and the lifecycle
+            // test below asserts the scratch room's inactive starting state.
+            var scratchHandle = RoomApi.FindById("scratch_room");
+            if (scratchHandle == null)
+            {
+                Log.LogWarning("scratch_room is not loaded; skipping the suite this scene.");
+                return;
+            }
+            _scratch = scratchHandle.Definition;
+
+            // Report what the EXPORTER produced, separately.
+            var exported = RoomApi.FindById("example_room");
+            if (exported == null)
+            {
+                Log.LogWarning("example_room (exporter-built) is not loaded.");
+            }
+            else
+            {
+                // BOOST FOR TESTING, via an override rather than the manifest.
+                // The packaged example ships at weight 1 because that is right for
+                // a real room; at weight 1 in a test it is drowned out - the
+                // scratch room alone carries 25 entries per list - and a no-show
+                // would prove nothing. The override is exactly the mechanism for
+                // this: adjust a room without editing what it shipped as.
+                if (_boostExported)
+                {
+                    // AddImmediately, not Add: this applies it in THIS scene and
+                    // lists it for later days. Add alone would defer to tomorrow.
+                    RoomApi.AddImmediately("example_room", new RoomOverride { RoomCount = 25 });
+                    _boostExported = false;
+                    Log.LogInfo("EXPORTER-BUILT room boosted to roomCount 25 for testing " +
+                                "(the bundle itself still ships at 1). Live pool entries: " +
+                                RoomApi.CountLivePoolEntries("example_room"));
+                }
+
+                var d = exported.Definition;
+                Log.LogInfo(
+                    $"EXPORTER-BUILT room: id='{d.Id}' engine='{d.EngineName}' " +
+                    $"rotator='{d.RotatorTarget}' doors={(d.Doors == null ? 0 : d.Doors.Count)} " +
+                    $"room={(d.Room == null ? "none" : d.Room.WallNorth + "/" + d.Room.WallSouth + "/" + d.Room.WallEast + "/" + d.Room.WallWest)} " +
+                    $"IsActive={exported.IsActive} IsLive={exported.IsLive}");
+            }
+
+            // --- the Zelda cave -------------------------------------------
+            var cave = RoomApi.FindById("zelda_cave");
+            if (cave == null)
+            {
+                Log.LogWarning("zelda_cave is not loaded.");
+            }
+            else
+            {
+                if (_boostZelda)
+                {
+                    RoomApi.AddImmediately("zelda_cave", new RoomOverride { RoomCount = 25 });
+                    _boostZelda = false;
+                }
+
+                var z = cave.Definition;
+                Log.LogInfo(
+                    $"ZELDA CAVE: id='{z.Id}' engine='{z.EngineName}' " +
+                    $"rotator='{z.RotatorTarget}' " +
+                    $"doors={(z.Doors == null ? 0 : z.Doors.Count)} (expect 0 - dead end) " +
+                    $"isDeadEnd={z.IsDeadEnd} " +
+                    $"walls={(z.Room == null ? "none" : z.Room.WallNorth + "/" + z.Room.WallSouth + "/" + z.Room.WallEast + "/" + z.Room.WallWest)} " +
+                    $"(expect Closed/Door/Closed/Closed) " +
+                    $"shell='{z.Shell}' " +
+                    $"livePoolEntries={RoomApi.CountLivePoolEntries("zelda_cave")} " +
+                    $"IsActive={cave.IsActive} IsLive={cave.IsLive}");
+            }
+
+            RunLifecycleTest();
+
+            Log.LogInfo(
+                $"scene '{sceneName}': {RoomApi.Rooms.Count} room(s) registered straight from the bundle.");
+            Log.LogInfo(
+                $"   id='{_scratch.Id}' engine='{_scratch.EngineName}' " +
+                $"doors={(_scratch.Doors == null ? 0 : _scratch.Doors.Count)} " +
+                $"icon='{_scratch.Icon}'");
+
+            // The suite runs against CLONES of the registered definition, so it
+            // never disturbs the live room.
+            RunValidationSuite();
+        }
+
+        /// <summary>
+        /// Prove the validator speaks up.
+        ///
+        /// This is the highest-value test in the project. Every one of these
+        /// mistakes fails SILENTLY in the game — no exception, no log line —
+        /// costing either a full in-game day or a softlock and a reboot to
+        /// diagnose. A validator that stays quiet on them is worthless, and the
+        /// only way to know it does not is to feed it each one deliberately.
+        /// </summary>
+        private void RunValidationSuite()
+        {
+            Log.LogInfo("--- validation suite: each case SHOULD be rejected ---");
+
+            var passed = 0;
+            var total  = 0;
+
+            // The three silent killers, first.
+            total++; if (Expect("empty rotator",       d => d.RotatorTarget = "",              "ROTATOR_EMPTY"))     passed++;
+            total++; if (Expect("no pools",            d => d.Pools = new List<string>(),      "POOLS_EMPTY"))       passed++;
+
+            // Names that look plausible but resolve to nothing.
+            total++; if (Expect("unknown rotator",     d => d.RotatorTarget = "No Such Rotator", "ROTATOR_NOT_FOUND")) passed++;
+            total++; if (Expect("unknown pool",        d => d.Pools = new List<string> { "NO SUCH POOL" }, "POOL_NOT_FOUND")) passed++;
+
+            // Out-of-range database record.
+            total++; if (Expect("baseRarity 7",        d => d.BaseRarity = 7,                  "BASERARITY_RANGE"))  passed++;
+
+            // The name-collision gate, against a name the game really uses.
+            total++; if (Expect("engine name CLOSET",  d => d.Name = "Closet",                 "ENGINE_NAME_TAKEN")) passed++;
+
+            // Room component: enum names are the easy thing to typo, and a
+            // silently-defaulted RoomType would place the room wrongly rather
+            // than fail.
+            total++; if (Expect("bad roomType",        d => d.Room.RoomType  = "Hallway",      "ROOMTYPE_UNKNOWN"))  passed++;
+            total++; if (Expect("bad wallType",        d => d.Room.WallEast  = "Archway",      "WALLTYPE_UNKNOWN"))  passed++;
+
+            // Doors: a bad direction silently puts the door nowhere, and a
+            // missing donor silently leaves the wall solid.
+            total++; if (Expect("bad door direction",  d => d.Doors[0].Direction = "NE",       "DOOR_DIRECTION_INVALID")) passed++;
+            // Door templates are fixed constants now, so "author typed a bad
+            // template name" is unrepresentable and its case is gone. What an
+            // author CAN still get wrong is a volume.
+            total++; if (Expect("negative open volume", d => d.Doors[0].OpenVolume = -1f,       "DOOR_VOLUME_NEGATIVE")) passed++;
+
+            // Pool-compatibility warnings. These do NOT invalidate a definition
+            // - the game is not known to enforce them - so they need their own
+            // assertion. One case per rule branch: a check that has never been
+            // seen to fire is not known to work.
+            total++; if (ExpectWarn("4-way in an edge pool",
+                d => { d.RotatorTarget = "4way Rotator";
+                       d.Pools = new List<string> { "EDGECREEP EAST" }; },
+                "POOL_SHAPE_UNSUPPORTED")) passed++;
+            total++; if (ExpectWarn("T in a corner pool",
+                d => { d.RotatorTarget = "T Rotator";
+                       d.Pools = new List<string> { "CORNER - Tier 1" }; },
+                "POOL_SHAPE_UNSUPPORTED")) passed++;
+            total++; if (ExpectWarn("straight in a pierce pool",
+                d => { d.RotatorTarget = "Straight Rotator";
+                       d.Pools = new List<string> { "EDGEPIERCE EAST" }; },
+                "POOL_SHAPE_UNSUPPORTED")) passed++;
+            total++; if (ExpectWarn("non-hallway in HALLWAYS LIST",
+                d => { d.TypeText = "<color=#ffffff>Bedroom</color>";
+                       d.Pools = new List<string> { "HALLWAYS LIST" }; },
+                "POOL_CATEGORY_MISMATCH")) passed++;
+
+            // The quote-mark trap. The game has TWO categories that differ only
+            // by quoting - `Dead End` (37 rooms, all dead-end shaped) and
+            // `"Dead End"` (3 rooms, none of them dead ends). A substring match
+            // waves the second through, and this validator shipped with one.
+            total++; if (ExpectWarn("quoted \"Dead End\" in DEADEND LIST",
+                d => { d.TypeText = "<color=#6A6E7B>\"Dead End\"</color>";
+                       d.Pools = new List<string> { "DEADEND LIST" }; },
+                "POOL_CATEGORY_MISMATCH")) passed++;
+
+            // ...and the unquoted form in the same pool must stay silent,
+            // otherwise the case above only proves the check rejects everything.
+            total++; if (ExpectNoWarn2("unquoted Dead End in DEADEND LIST",
+                d => { d.TypeText = "<color=#6A6E7B>Dead End</color>";
+                       d.Pools = new List<string> { "DEADEND LIST" }; },
+                "POOL_CATEGORY_MISMATCH")) passed++;
+
+            // Multi-category rooms are the common real case - Aquarium carries
+            // seven - so a room listing several must match on any one of them.
+            // Namespacing. A bare name must resolve within the room's OWN
+            // bundle; a name qualified for a bundle that does not exist must
+            // NOT silently fall back to a same-named asset elsewhere, which is
+            // the collision this scoping was added to remove.
+            total++; if (ExpectWarn("panelMesh qualified to a missing bundle",
+                d => d.Doors[0].PanelMesh = "no-such-bundle:DoorPanel",
+                "DOOR_MESH_NOT_FOUND")) passed++;
+            total++; if (ExpectNoWarn2("bare panelMesh resolves in its own bundle",
+                d => d.Doors[0].PanelMesh = "DoorPanel",
+                "DOOR_MESH_NOT_FOUND")) passed++;
+
+            total++; if (ExpectNoWarn2("multi-category room in SHOPS LIST",
+                d => { d.TypeText = "<color=#0093ec>Blueprint</color>, <color=#fff>Shop</color>";
+                       d.Pools = new List<string> { "SHOPS LIST" }; },
+                "POOL_CATEGORY_MISMATCH")) passed++;
+
+            // Negative control for the same checks: a T in pools that DO carry
+            // Ts, with a matching category, must stay silent. Without this the
+            // four cases above are consistent with the check firing always.
+            total++; if (ExpectNoWarn("T in T-legal pools", "POOL_SHAPE_UNSUPPORTED")) passed++;
+
+            // Positive control. Without this, seven rejections prove only that
+            // the validator rejects things — possibly everything.
+            total++;
+            var clean  = Clone(_scratch);
+            clean.Id   = "control_valid";
+            var report = RoomApi.Validate(clean);
+            if (report.IsValid)
+            {
+                Log.LogInfo("  PASS  control: an unmodified definition validates clean.");
+                passed++;
+            }
+            else
+            {
+                Log.LogError("  FAIL  control: an unmodified definition was REJECTED. " +
+                             "The suite above proves nothing if the validator rejects everything.");
+                report.LogTo(Log);
+            }
+
+            if (passed == total)
+                Log.LogInfo($"--- validation suite: {passed}/{total} PASS ---");
+            else
+                Log.LogError($"--- validation suite: {passed}/{total} pass, {total - passed} FAILED ---");
+        }
+
+        /// <summary>
+        /// Apply one mutation to a copy of the good definition and require the
+        /// validator to produce a specific finding code.
+        /// </summary>
+        /// <summary>
+        /// Exercise the activation lifecycle against the live scene.
+        ///
+        /// Every step reads back the LIVE pool count rather than trusting the
+        /// call's return value. An add that silently did nothing is
+        /// indistinguishable from a successful one at the call site, and that is
+        /// exactly the failure this whole API exists to make loud.
+        /// </summary>
+        private void RunLifecycleTest()
+        {
+            var id = _scratch.Id;
+            Log.LogInfo("--- lifecycle test ---");
+
+            var h = RoomApi.FindById(id);
+            Log.LogInfo($"  loaded inactive: IsActive={h.IsActive} IsLive={h.IsLive} " +
+                        $"livePoolEntries={RoomApi.CountLivePoolEntries(id)}  (expect false/false/0)");
+
+            // AddToday: draftable now, must NOT survive to tomorrow. This is the
+            // step that tests the real unknown - whether the game picks up a pool
+            // addition made mid-day, or snapshots pools at scene start.
+            var ok = RoomApi.AddToday(id, new RoomOverride
+            {
+                RoomCount = 25,
+                Headline  = "<color=#E78F52>Scratch Room (today only)</color>",
+            });
+            var after = RoomApi.CountLivePoolEntries(id);
+            Log.LogInfo($"  AddToday -> {ok};  IsActive={h.IsActive} (expect false - today only) " +
+                        $"IsLive={h.IsLive} livePoolEntries={after}");
+
+            if (after == 0)
+                Log.LogError("  lifecycle: AddToday reported success but the engine is in NO live pool. " +
+                             "Mid-day pool addition is not taking.");
+            else
+                Log.LogInfo($"  lifecycle: engine is in {after} live pool slot(s). " +
+                            "DRAFT NOW to confirm the game actually offers it mid-day.");
+
+            // Idempotence: a second AddToday must not double the entries.
+            RoomApi.AddToday(id);
+            var again = RoomApi.CountLivePoolEntries(id);
+            Log.LogInfo($"  AddToday twice -> livePoolEntries={again} (expect {after}, NOT {after * 2})");
+            if (again != after)
+                Log.LogError("  lifecycle: repeated AddToday changed the pool count - it is not idempotent.");
+
+            Log.LogInfo("  NEXT DAY EXPECTATION: the room should be ABSENT, because AddToday " +
+                        "does not touch the auto-apply list. If it reappears, today-only leaked.");
+            Log.LogInfo("--- lifecycle test end ---");
+        }
+
+        private bool Expect(string label, System.Action<RoomDefinition> break_, string expectedCode)
+        {
+            var def = Clone(_scratch);
+            def.Id  = "broken_" + expectedCode.ToLowerInvariant();
+            break_(def);
+
+            var report = RoomApi.Validate(def);
+
+            var found = false;
+            for (var i = 0; i < report.Findings.Count; i++)
+            {
+                if (report.Findings[i].Code != expectedCode) continue;
+                found = true;
+                break;
+            }
+
+            if (found && !report.IsValid)
+            {
+                Log.LogInfo($"  PASS  {label}: rejected with {expectedCode}.");
+                return true;
+            }
+
+            if (!found)
+            {
+                Log.LogError($"  FAIL  {label}: expected finding '{expectedCode}', got: {report}");
+                return false;
+            }
+
+            Log.LogError($"  FAIL  {label}: produced '{expectedCode}' but the report still says valid.");
+            return false;
+        }
+
+        /// <summary>
+        /// Assert a WARNING code appears. Unlike <see cref="Expect"/> this does
+        /// not require the report to be invalid: pool-compatibility findings are
+        /// advisory, because it is measured that no stock room violates them but
+        /// NOT demonstrated that the game rejects one that does.
+        /// </summary>
+        private bool ExpectWarn(string label, System.Action<RoomDefinition> break_, string expectedCode)
+        {
+            var def = Clone(_scratch);
+            def.Id  = "warn_" + expectedCode.ToLowerInvariant();
+            break_(def);
+
+            var report = RoomApi.Validate(def);
+            for (var i = 0; i < report.Findings.Count; i++)
+            {
+                if (report.Findings[i].Code != expectedCode) continue;
+                Log.LogInfo($"  PASS  {label}: warned with {expectedCode}.");
+                return true;
+            }
+
+            Log.LogError($"  FAIL  {label}: expected warning '{expectedCode}', got: {report}");
+            return false;
+        }
+
+        /// <summary>Assert a code does NOT appear after a specific edit.</summary>
+        private bool ExpectNoWarn2(string label, System.Action<RoomDefinition> edit, string code)
+        {
+            var def = Clone(_scratch);
+            def.Id  = "nowarn2_" + code.ToLowerInvariant();
+            edit(def);
+
+            var report = RoomApi.Validate(def);
+            for (var i = 0; i < report.Findings.Count; i++)
+            {
+                if (report.Findings[i].Code != code) continue;
+                Log.LogError($"  FAIL  {label}: '{code}' fired when it should not have.");
+                return false;
+            }
+            Log.LogInfo($"  PASS  {label}: no {code}.");
+            return true;
+        }
+
+        /// <summary>Assert a code does NOT appear on the unmodified definition.</summary>
+        private bool ExpectNoWarn(string label, string code)
+        {
+            var def = Clone(_scratch);
+            def.Id  = "nowarn_" + code.ToLowerInvariant();
+
+            var report = RoomApi.Validate(def);
+            for (var i = 0; i < report.Findings.Count; i++)
+            {
+                if (report.Findings[i].Code != code) continue;
+                Log.LogError($"  FAIL  {label}: '{code}' fired on a definition that should be clean.");
+                return false;
+            }
+            Log.LogInfo($"  PASS  {label}: no {code}.");
+            return true;
+        }
+
+        /// <summary>
+        /// Copy with fresh collections and a fresh Room block, so mutating a
+        /// clone cannot disturb the loaded definition.
+        ///
+        /// The Room block must be copied, not shared: the suite mutates
+        /// d.Room.RoomType and d.Room.WallEast, and sharing one instance would
+        /// let each broken case corrupt the real definition and every case
+        /// after it — including the positive control, which would then "prove"
+        /// the validator was broken.
+        /// </summary>
+        private static RoomDefinition Clone(RoomDefinition s)
+        {
+            // Unique names per clone. The suite now runs AFTER the real room is
+            // registered and live, so a clone sharing its engineName/prefabName
+            // trips the name-collision gate - including for the positive control,
+            // which then "fails" for a reason that has nothing to do with what it
+            // is testing.
+            _cloneSeq++;
+
+            return new RoomDefinition
+            {
+                Doors = CloneDoors(s.Doors),
+                RoomCount = s.RoomCount,
+                Room = s.Room == null ? null : new RoomComponentDefinition
+                {
+                    RoomType            = s.Room.RoomType,
+                    WallNorth           = s.Room.WallNorth,
+                    WallSouth           = s.Room.WallSouth,
+                    WallEast            = s.Room.WallEast,
+                    WallWest            = s.Room.WallWest,
+                    RoomSize            = s.Room.RoomSize,
+                    CornerCase          = s.Room.CornerCase,
+                    RandomRotation      = s.Room.RandomRotation,
+                    AlwaysOffExterior   = s.Room.AlwaysOffExterior,
+                    IndirectOffExterior = s.Room.IndirectOffExterior,
+                },
+                SchemaVersion = s.SchemaVersion,
+                Id            = s.Id + "-test" + _cloneSeq,
+                Name          = s.Name + " TEST" + _cloneSeq,
+                RotatorTarget = s.RotatorTarget,
+                BaseRarity    = s.BaseRarity,
+                Pools         = new List<string>(s.Pools),
+                Headline      = s.Headline,
+                Description   = s.Description,
+                TypeText      = s.TypeText,
+                GemCost       = s.GemCost,
+                IsDeadEnd     = s.IsDeadEnd,
+            };
+        }
+
+        /// <summary>Deep-copy the door list for the same reason the Room block
+        /// is copied: the suite mutates individual doors, and sharing instances
+        /// would let one broken case corrupt every case after it.</summary>
+        private static List<DoorDefinition> CloneDoors(List<DoorDefinition> src)
+        {
+            var copy = new List<DoorDefinition>();
+            if (src == null) return copy;
+
+            for (var i = 0; i < src.Count; i++)
+            {
+                var d = src[i];
+                if (d == null) continue;
+                copy.Add(new DoorDefinition
+                {
+                    Direction = d.Direction,
+                    PlaceholderPanel = d.PlaceholderPanel,
+                    PanelMaterial = d.PanelMaterial,
+                    HandleRotation       = d.HandleRotation,
+                    HandleReturnRotation = d.HandleReturnRotation,
+                    OpenVolume           = d.OpenVolume,
+                    LockedVolume         = d.LockedVolume,
+                });
+            }
+            return copy;
+        }
+
+        /// <summary>
+        /// Where this assembly lives. BepInEx may load a plugin from bytes, in
+        /// which case Location is empty and the well-known plugin path is the
+        /// only way back to our own content.
+        /// </summary>
+        private static string PluginFolder()
+        {
+            var loc = Assembly.GetExecutingAssembly().Location;
+            if (!string.IsNullOrEmpty(loc))
+            {
+                var dir = Path.GetDirectoryName(loc);
+                if (!string.IsNullOrEmpty(dir)) return dir;
+            }
+            return Path.Combine(Paths.PluginPath, Name);
+        }
+    }
+}
