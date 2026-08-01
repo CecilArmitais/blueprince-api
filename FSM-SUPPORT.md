@@ -347,14 +347,51 @@ events, globalTransitions and variables. Mechanical.
 
 **5.2 The hard problem: object references.** A `GameObject`, `Material` or `Texture`
 cannot be written as a value, and this is what decides whether the format is genuinely
-reversible. Proposed resolution order, most stable first:
+reversible.
 
-1. **In-hierarchy** → transform path relative to the FSM's owner. Survives cloning, and
-   matches what `Instantiate` already does for us.
-2. **Pooled prefab** → pool name + prefab name (e.g. `Pickup:KEY A`).
-3. **Bundle asset** → `bundle:asset`, reusing the API's existing namespacing.
-4. **Scene singleton** → absolute path, explicitly marked fragile.
-5. **Unresolvable** → explicit null plus a recorded reason. Never an omitted field.
+> **AMBIGUITY CENSUS, 2026-08-01.** Both proposed schemes assumed they identify
+> something uniquely. Measured:
+>
+> **Transform paths are unambiguous where they apply.** 377 scene roots with 377
+> distinct names — zero collisions — and zero same-named siblings anywhere along the
+> paths of the 1772 non-root targets. Unity permits duplicate sibling names and this
+> game does not use them.
+>
+> **But 43% of references do not point at scene objects at all.** Of 1317 root-level
+> targets, **2** belong to a scene and **1315 are prefab ASSETS** — `DeadEnd1`,
+> `KEY D`, `KEY E`. For those a transform path is not ambiguous, it is meaningless.
+>
+> **Component references need one tiebreak.** Of 11999 objects carrying an FSM, 48
+> carry more than one and **14 have two sharing a name** (0.12%) — always the
+> PlayMaker default `'FSM'`, on `_Lights` and `ROOM TROPHY SPWN`. Max on any object
+> is 2.
+>
+> *Correction worth recording: the first pass reported "all 3089 paths unique". It
+> had counted the 1317 root-level targets as clean without checking them — the loop
+> broke on a null parent before the sibling test. 43% of the population waved through
+> by the shape of the code rather than by evidence.*
+
+**Step 0 is a discriminator, not a fallback.** Ask `scene.IsValid()` on the target
+first: it decides which FAMILY of identity applies, and it is cheap and decisive.
+Getting this wrong means emitting a path for an asset, which resolves to nothing.
+
+Revised resolution order, with measured shares:
+
+| # | scheme | applies to | share |
+|---|---|---|---|
+| 1 | **Asset identity** — pool name + prefab name (`Pickup:KEY A`), or `bundle:asset` | not in a scene | **~43%** |
+| 2 | **Relative path** from the FSM's owner | scene object, in-hierarchy | ~30% |
+| 3 | **Absolute scene path** | scene object, elsewhere | ~27% |
+| 4 | **Explicit null + recorded reason** | unresolvable | — |
+
+Asset identity is **first and co-equal in importance**, not a fallback — the original
+ordering had it third behind in-hierarchy paths, which cover half of the scene cases
+and none of the asset ones.
+
+**Component references** (`PlayMakerFSM`, e.g. `FsmEventTarget.fsmComponent`) encode
+as *object reference + FSM name + ordinal among same-named FSMs on that object*. The
+ordinal is needed by 0.12% of cases and costs one integer, so it is always emitted
+rather than conditionally.
 
 Every reference records *which* scheme resolved it, so an importer can fail precisely
 instead of guessing.
