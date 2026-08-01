@@ -291,6 +291,13 @@ than none.
 
 ### Custom FSM support — prerequisite for everything below
 
+> **Now scoped in its own document: [`FSM-SUPPORT.md`](FSM-SUPPORT.md).** Since this was
+> written, an FSM built entirely from scratch at runtime has been shown to run and do
+> real work — no template, no cloned FSM, no copied action. The "much larger job" below
+> is real but is no longer a category of unknown; it is a phased build, ordered easiest
+> first, and item placement needs only its first phase. The paragraphs below stand as the
+> original framing.
+
 Today a custom door borrows one of the game's FSM templates and we tune its values
 on the instance. That is enough for hinged doors and nothing else, because ALL door
 motion lives in that FSM.

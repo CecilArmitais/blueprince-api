@@ -1,0 +1,397 @@
+# FSM support — roadmap
+
+Full read/write/build support for PlayMaker FSMs in BluePrinceAPI. The motivating
+consumer is item placement, but the target is the **general** capability: every field,
+every array, every element, plus a lossless JSON round trip.
+
+Ordered by implementation cost, easiest first. Each phase is usable on its own and
+unlocks the next; nothing here requires the whole stack to land before it pays off.
+
+Findings this builds on live in
+[`games/_shared/playmaker.md`](../../Documents/UnityExplorerClaude/games/_shared/playmaker.md)
+and `bridge/NOTES.md` #102. **This document is a plan, not a record of behaviour** — the
+"unknown" markers are real and must not be read as design decisions already taken.
+
+---
+
+## What is already established
+
+Not to be re-derived:
+
+- The graph is plain serialized data, readable and writable by reflection at every level.
+- **Every PlayMaker type constructs from code** — `Fsm`, `FsmState(fsm)`, `FsmTransition`,
+  `FsmEvent(name)`, and any concrete action. The IL2CPP constructor wall is confined to
+  `UnityEngine.Object` subclasses.
+- `GetFields(Instance|Public|NonPublic)` reaches private members; `Unbox<T>()` is
+  mandatory for primitives coming back from reflection.
+- **The ordering rule.** `Fsm.Init` runs when `PlayMakerFSM.Fsm` is assigned — active
+  state is irrelevant — and calls `LoadActions()` unconditionally, rebuilding `actions[]`
+  from `actionData`. Actions must be installed *after* attach, then persisted with
+  `FsmState.SaveActions()`.
+- `ActionsLoaded` is not a guard; it derives from `actions != null` and reads `True` on
+  both sides of a wipe.
+- `FsmStateAction.Reset()` is not an initialiser. `Init(state)` sets `State`/`Fsm` but not
+  `Owner`; a real `Fsm.Init` sets all three.
+- Authoring on an inactive host is safe and complete, and on a template it is the only
+  route that reaches future clones. `Instantiate` remaps in-hierarchy references.
+
+## Prior art, and what it changes
+
+Surveyed 2026-08-01; details and licence table in
+[`games/_shared/playmaker.md`](../../Documents/UnityExplorerClaude/games/_shared/playmaker.md).
+
+**FSMs are not runtime-only.** The graph is serialized MonoBehaviour data in scenes,
+prefabs and bundles, and offline viewers have existed for years — `FSMExpress` (current,
+with a Silksong branch, i.e. IL2CPP/Unity 6), its predecessors, and runtime helper
+libraries `HK.Core.FsmUtil` (MIT) and `Silksong.FsmUtil` (EUPL-1.2).
+
+Three things follow:
+
+1. **Phase 5 is easier than scoped.** `ActionData` has two encodings, and on **v2** the
+   `byteData` blob is bypassed entirely — a parameter index is an index into the parallel
+   typed lists. Our own states serialize as v2 (`fsmGameObjectParams=3`,
+   `fsmStringParams=1` for a 3-object/1-string action), so parameter decoding is lookups,
+   not binary parsing. Use `ActionData.UsesDataVersion2()` to discriminate.
+2. **Phase 2 has a reference implementation to read.** `FsmUtil` covers much of the
+   get/add/remove surface. Worth a day before writing it.
+3. **Nothing implements a lossless JSON round trip.** Goals 5 and 6 are unbuilt
+   elsewhere, so there is nothing to port and the reversibility problem is ours.
+
+### Why JSON is still the primary goal
+
+An offline reader and a JSON round trip solve **different problems**, and the reader does
+not subsume the exporter:
+
+- **JSON export/import is an AUTHORING format.** The point is that someone builds an FSM
+  in a room in the Unity editor and ports it into the game. That needs a format we can
+  *write back*, and no existing tool imports.
+- **An offline direct reader is a follow-up, and its real value is verification.** The
+  project's standing rule is that a tool confirming its own output proves little. A
+  second, independent reader turns `export → import → export` self-consistency into a
+  genuine cross-check against ground truth.
+
+So: JSON first, reader second. The reader is not on the critical path.
+
+### DECIDED: build from scratch, borrow nothing
+
+**We copy no third-party code, so no licence decision is forced.** Recorded because the
+alternative was considered and rejected on merit, not overlooked.
+
+`FsmUtil`'s documented surface is four thin wrappers over the same arrays we already
+manipulate — `GetState(name)`, `AddAction`, `InsertAction`, `RemoveAction` — plus
+variable access that calls **PlayMaker's own** `FsmVariables.FindFsmFloat`. There is no
+hidden machinery to inherit, and three reasons copying would cost more than it saves:
+
+1. **Hollow Knight is Mono; we are IL2CPP.** Their plain `FsmStateAction[]` and direct
+   type references become `Il2CppReferenceArray<T>`, `TryCast<T>`, `Unbox<T>` and the
+   binding-gap workarounds here. Every line would be rewritten.
+2. **Their model is the opposite of ours, on exactly the hard part.** They edit a LIVE,
+   already-initialised FSM and re-apply on every scene load, so they never meet
+   `Fsm.Init` clearing `actions[]` and never need `SaveActions()`. Our durable-template
+   model is what forced that discovery. Their code could not have taught us the thing
+   that cost the most.
+3. **They modify existing FSMs; we build from nothing**, and neither has a JSON round
+   trip. The two goals with real design content have no prior art at all.
+
+**Taken as ideas, not code** (free of any licence): the operation checklist and by-name
+convenience overloads as an ergonomics cue, naming that will feel familiar to modders
+arriving from HK/Silksong, and one concrete technical prompt — **`FsmVariables` already
+ships PlayMaker's own finders**, so enumerate its method surface at Phase 1 before
+writing accessors that already exist.
+
+**Consequences.** The clean-room position on the unlicensed viewers is free: we need
+their *output* as an optional cross-check, never their source. EUPL-1.2 never comes near
+the project. And the licence question stays open until something actually requires it.
+
+For reference, the status if that ever changes:
+
+| source | licence | what it would permit |
+|---|---|---|
+| FSMExpress / FSMViewAvalonia / HollowKnightFSMView | **none declared** | run as a tool freely; **no copying at all** — no licence means all rights reserved |
+| HK.Core.FsmUtil | **MIT** | copying with attribution and licence retention |
+| Silksong.FsmUtil | **EUPL-1.2** | copyleft; propagates to the combined work |
+
+> **Still true and still unsettled: BluePrinceAPI has no LICENCE file** (only `bridge/`
+> in the research repo does, GPL-3.0 only). That is independent of the borrowing
+> question — it is about whether *others* may use this API, and for a project whose whole
+> purpose is that people build mods against it, no licence means no permission to use,
+> copy or distribute. Deferred by policy, not resolved; it becomes urgent at first
+> release rather than at Phase 1.
+>
+> Keep Bridge's GPL-3.0 out of this project regardless. Ingesting GPL-3 code would make
+> the API GPL-3, which is the wrong licence for a library other mods link against.
+
+## Principles
+
+1. **Persist-on-write.** Any mutation reaching `actions[]` is provisional until
+   `SaveActions()`. A single choke point should own this so no call site can forget.
+2. **Inactive by default.** Mutating a running FSM is a diagnostic technique, not a
+   shipping one. The API should refuse, or loudly warn, on a started FSM.
+3. **Read back, always.** Silent failure is this game's dominant mode — three separate
+   passes produced "it doesn't work" conclusions from unverified writes. Every mutating
+   call verifies and reports.
+4. **Never silently drop.** An unresolvable reference or unsupported parameter is a
+   reported failure or an explicit opaque placeholder — never an omitted field.
+
+---
+
+## Phase 0 — Foundations
+
+Everything else assumes these. Small, and pure plumbing.
+
+**0.1 Parameter taxonomy.** `ActionData` enumerates exactly what PlayMaker can
+serialize, and it is the authoritative list for both the accessor layer and the JSON
+schema:
+
+```
+string · fsmFloat · fsmInt · fsmBool · fsmVector2 · fsmVector3 · fsmColor · fsmRect
+fsmQuaternion · fsmString · fsmObject · fsmGameObject · fsmOwnerDefault · fsmEnum
+fsmVar · fsmArray · fsmProperty · fsmEventTarget · fsmTemplateControl · functionCall
+animationCurve · layoutOption · unityObject   (+ fsmMaterial / fsmTexture accessors)
+```
+
+Split these into three bands up front, because they have different costs and the split
+decides the shape of every later phase:
+
+- **Value types** (`int`, `float`, `bool`, `string`, `Vector2/3`, `Color`, `Rect`,
+  `Quaternion`, enum) — trivial in every phase.
+- **Object references** (`GameObject`, `Object`, `Material`, `Texture`) — trivial to
+  read/write in memory, and **the hard problem for JSON** (Phase 5).
+- **Exotic** (`FsmVar`, `FsmArray`, `FsmProperty`, `FunctionCall`, `FsmTemplateControl`,
+  `LayoutOption`, `AnimationCurve`, `FsmEventTarget`) — rare, structurally nested. Plan
+  an opaque escape hatch rather than blocking on them.
+
+**0.2 Accessor layer.** One place that gets/sets any field on any FSM object by
+reflection, handling `Unbox<T>`, the `Fsm*` wrapper indirection, and the
+literal-vs-variable distinction (`NamedVariable.Name` empty = literal; non-empty =
+reference to an FSM variable).
+
+**0.3 Commit/verify helper.** `Commit(fsm)` — calls `SaveActions()` on affected states,
+re-reads, reports. Principle 1 lives here.
+
+**0.4 Guard.** Detect a started/running FSM and refuse or warn.
+
+---
+
+## Phase 1 — Scalar fields: read, write, replace  *(goal 1)*
+
+The easiest tier: no array surgery, no referential integrity.
+
+| target | fields |
+|---|---|
+| `Fsm` | `name`, `StartState`, `description`, `docUrl`, `maxLoopCount`, the handler flags |
+| `FsmState` | `Name`, `Description`, `ColorIndex`, `IsSequence`, `Position` |
+| `FsmStateAction` | `Name`, `Enabled`, `IsOpen`, `BlocksFinish` |
+| `FsmTransition` | `EventName`, `ToState` |
+| variables | each `NamedVariable`'s `Name`, `Value`, `UseVariable` |
+| action parameters | the `.Value` inside each `Fsm*` wrapper |
+
+**"Replacement"** means swapping the wrapper object itself, not just its value — which is
+also how a parameter is switched between a literal and a variable reference. Worth
+treating as a first-class operation rather than an afterthought.
+
+**Hazards.** Writing `Fsm.StartState` to a name no state has is a silent break. Action
+parameter writes need `Commit`. Renaming a variable orphans every parameter referencing
+it by name — Phase 1 should *detect and report* this, with repair arriving in Phase 2.
+
+**Done when** every field above round-trips through a read-back on a real FSM, and the
+orphan-reference case is reported rather than silently accepted.
+
+---
+
+## Phase 2 — Array elements: read, remove, insert, replace  *(goal 2)*
+
+Harder for one reason: **referential integrity**, not the array mechanics.
+
+Targets: `fsm.states`, `state.actions`, `state.transitions`, `fsm.events`,
+`fsm.globalTransitions`, and each typed array inside `FsmVariables`.
+
+**Mechanics are uniform and dull.** `Il2CppReferenceArray<T>` is fixed-size, so every
+operation is allocate-copy-assign. One generic helper covers all of them.
+
+**Integrity is the real work.** Each removal or insertion can invalidate something else:
+
+| operation | what breaks |
+|---|---|
+| remove a state | transitions whose `ToState` names it; `Fsm.StartState`; the cached `toFsmState` |
+| remove an event | transitions referencing it; `SendEvent`-family action parameters |
+| remove a variable | every action parameter bound to it by name |
+| insert/replace an action | `actionData` is now stale — `Commit` required |
+| replace a state | the action back-references and the `fsm` field on the new state |
+
+**Design call to make early:** does the API *refuse* an operation that would break a
+reference, *cascade* the repair, or *report* and proceed? A `policy` argument is probably
+right, defaulting to refuse — the failure modes here are all silent at runtime.
+
+**Done when** each op works on each array type, and a deliberate integrity-violating
+call on each row of the table above is caught. That table doubles as the test matrix.
+
+---
+
+## Phase 3 — Whole arrays: read, replace, copy across FSMs  *(goal 3)*
+
+Read and replace are trivial once Phase 2 exists. **Cross-FSM copy is the new problem**,
+and it is about ownership rather than data.
+
+- `FsmState` holds a back-reference to its owning `Fsm`; actions hold `Fsm`, `State` and
+  `Owner`. Copying a state into another FSM means re-parenting all of it, not just
+  moving the array element.
+- **`FsmState.CopyActionData(FsmState)` and `ActionData.Copy()` already exist** and are
+  the obvious first thing to evaluate — the engine may hand us most of this. *Unverified;
+  check before writing a deep-copier.*
+- Deep vs shallow must be explicit. A shallow array copy leaves two FSMs sharing action
+  instances, so editing one silently edits the other. Default to deep.
+- Copying variables between FSMs is comparatively safe; copying *states* drags
+  transitions and events along, so the sane unit of copy may be "state + its event
+  closure", not a bare state.
+
+**Done when** a state with actions can be copied into a different FSM on a different
+GameObject and runs there, and a sentinel write to the copy leaves the original
+untouched. (That control matters — the same one settled per-instance FSM data for doors.)
+
+---
+
+## Phase 4 — FSM lifecycle: create, destroy, clone, copy  *(goal 4)*
+
+Creation is **done and proven**. The rest is mostly composition of Phases 2–3.
+
+- **Create** — established recipe; formalise it as `FsmBuilder`.
+- **Destroy** — `DestroyImmediate` on the component. Open questions worth checking
+  before shipping: delayed events, `subFsmList`/`host`/`rootFsm` links, and whether a
+  running FSM needs `StopAndReset()` first.
+- **Clone** — deep-copy a whole `Fsm` onto a new component. Two candidate routes:
+  compose Phase 3 copies, or round-trip through Phase 5/6 JSON. **The JSON route is
+  strictly better if it works**, because it makes export/import self-testing — clone
+  correctness and round-trip fidelity become the same property. Prefer it, and keep the
+  direct copier only if JSON proves lossy.
+- **Copy onto another host** — clone plus reference re-resolution, which is where
+  in-hierarchy references need rebasing. `Instantiate` gets this free; a manual copy does
+  not, and that asymmetry is the main hazard in this phase.
+
+---
+
+## Phase 5 — JSON export  *(goal 5)*
+
+The first genuinely hard phase. Requirement is **reversibility**, not readability, and
+where they conflict reversibility wins.
+
+**5.1 Structural schema** mirrors the graph — fsm → states → actions → parameters, plus
+events, globalTransitions and variables. Mechanical.
+
+**5.2 The hard problem: object references.** A `GameObject`, `Material` or `Texture`
+cannot be written as a value, and this is what decides whether the format is genuinely
+reversible. Proposed resolution order, most stable first:
+
+1. **In-hierarchy** → transform path relative to the FSM's owner. Survives cloning, and
+   matches what `Instantiate` already does for us.
+2. **Pooled prefab** → pool name + prefab name (e.g. `Pickup:KEY A`).
+3. **Bundle asset** → `bundle:asset`, reusing the API's existing namespacing.
+4. **Scene singleton** → absolute path, explicitly marked fragile.
+5. **Unresolvable** → explicit null plus a recorded reason. Never an omitted field.
+
+Every reference records *which* scheme resolved it, so an importer can fail precisely
+instead of guessing.
+
+**5.3 Literal vs variable.** A parameter with a non-empty `Name` references a variable;
+the JSON must preserve the distinction, not flatten to the current value.
+
+**5.4 Exotic parameters.** `FsmVar`, `FsmArray`, `FsmProperty`, `FunctionCall`,
+`FsmTemplateControl` are nested structures. Encode what is understood; otherwise emit an
+opaque blob flagged `unsupported` that import can restore verbatim. **An FSM containing
+one must still round-trip**, even if the field is not human-editable.
+
+**5.5 Acceptance criterion.** `export → import → export` produces byte-identical JSON,
+over a corpus of real game FSMs (a trivial one, Nook's 26-state rig, a Luck-Calculator-
+sized graph, and one with each exotic parameter). Anything less is not reversible, and
+the corpus is the deliverable as much as the code.
+
+Note the limit of that test: it proves **self-consistency**, not correctness. An
+exporter that misreads a field the same way twice passes it. Cross-checking the same FSM
+against an independent offline viewer is what closes that gap — the argument for the
+follow-up reader, and the reason it is worth building even though nothing depends on it.
+
+---
+
+## Phase 6 — JSON import  *(goal 6)*
+
+Depends on everything above. Mostly ordering discipline.
+
+**Multi-pass, because the graph is cyclic:**
+
+1. Create the `Fsm` shell and all `FsmState`s by name — so transitions have something to
+   resolve against.
+2. Create/resolve events; wire transitions and globalTransitions.
+3. Build variables.
+4. Attach to the host — **`Fsm.Init` runs here and clears actions**.
+5. Install actions, resolve their references, wire `Init(state)` + `Owner`.
+6. `SaveActions()`.
+7. Read back and verify against the source JSON.
+
+Steps 4–6 are the ordering rule; the importer is the one place it must be impossible to
+get wrong.
+
+**Failure policy.** A partially-imported FSM is worse than none — it looks installed and
+misbehaves. Build into a detached graph and attach only on full success, or tear down on
+failure.
+
+**Reference resolution** is the mirror of 5.2 and needs the same precision: report which
+scheme was attempted and why it failed, per reference.
+
+---
+
+## Cross-cutting
+
+- **Validation** — a `Validate(fsm)` mirroring `RoomValidator`: start state exists,
+  transitions resolve, no orphaned variable references, no null actions, `actionData`
+  consistent with `actions[]`. Cheap once Phase 2's integrity table exists.
+- **Diagnostics** — every mutation reports before/after. Non-negotiable given the silent
+  failure record.
+- **Test suite with negative controls** — the room validator suite is the model, and it
+  caught real errors every time. Each integrity rule needs a case that *should* fail and
+  one that *should not*.
+
+## Open decisions
+
+- **Where does this live?** The FSM layer is PlayMaker-general, not Blue Prince
+  knowledge. A separate assembly/namespace keeps it portable, matching the split the
+  documentation already enforces. Decide before Phase 1 spreads call sites.
+- **Our JSON schema or PlayMaker-editor-compatible?** Ours is far easier; compatibility
+  would be a large constraint for speculative benefit. Recommend ours, revisit if a real
+  need appears.
+- **Integrity policy default** (refuse / cascade / report) — see Phase 2.
+- **Do we need `FsmTemplate` support?** Deferred; it did not resolve in eval, and nothing
+  needed so far uses it.
+
+## Phase 7 (follow-up) — Offline direct reader
+
+Not on the critical path, and deliberately last. Reads FSMs straight from the game's
+asset files with no game running.
+
+**Its value is verification, not capability** — see 5.5. A secondary benefit is that it
+works on assets we cannot easily reach live.
+
+Known obstacles, none investigated yet:
+- IL2CPP builds strip type trees, so MonoBehaviour deserialization needs reconstructed
+  type information (the usual route is Il2CppDumper output feeding an asset tool). Our
+  existing UnityPy workflow in `research/extracting-game-assets-offline.md` handled
+  textures, which need no type tree — FSMs are a strictly harder case.
+- v1 vs v2 `ActionData` must both be handled if any stock FSM turns out to be v1.
+- Whether `FSMExpress` already opens Blue Prince's assets is **unverified**, and worth
+  ten minutes before writing anything: if it does, the verification benefit is available
+  immediately with no code at all.
+
+## Explicitly deferred
+
+- **Defining new action *classes*** — needs `ClassInjector.RegisterTypeInIl2Cpp`, a
+  different capability with its own risks. Everything here uses *existing* action types.
+- **Editor-only concerns** — `InitEditorData`, layout/`Position`/`ColorIndex` fidelity
+  beyond round-tripping the values.
+- **Sub-FSMs** (`host`, `rootFsm`, `subFsmList`) until something needs them.
+
+## Note on sequencing vs the item goal
+
+**Item support is not blocked by any of this.** A guaranteed item spawn already works
+end to end from a hand-built FSM, and needs only Phase 1 plus the existing create recipe.
+Phases 2–6 are the general capability, built deliberately rather than as the minimum for
+items. Worth stating plainly so a slip in Phase 5 is never mistaken for a slip in item
+support.
