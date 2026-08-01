@@ -352,9 +352,16 @@ scheme was attempted and why it failed, per reference.
 
 ## Open decisions
 
-- **Where does this live?** The FSM layer is PlayMaker-general, not Blue Prince
-  knowledge. A separate assembly/namespace keeps it portable, matching the split the
-  documentation already enforces. Decide before Phase 1 spreads call sites.
+- ~~**Where does this live?**~~ **DECIDED: inside BluePrinceAPI**, namespace and all,
+  with `Fsm/` as an organising folder like `Rooms/`. Phase 0 shipped briefly in a
+  separate `PlayMakerKit` namespace on portability grounds; that was wrong. A namespace
+  inside one assembly buys no portability — real separability needs its own project — so
+  it carried the cost of a split with none of the benefit, and the split was already
+  violated by `FsmCommit`/`FsmGuard` logging through `BluePrinceAPI.Plugin`. The
+  documentation split it was copied from works because those files have different
+  readers; code in one assembly has one. If a second PlayMaker game ever appears,
+  extracting it then — with a real second consumer to shape the boundary — beats guessing
+  the boundary now.
 - **Our JSON schema or PlayMaker-editor-compatible?** Ours is far easier; compatibility
   would be a large constraint for speculative benefit. Recommend ours, revisit if a real
   need appears.

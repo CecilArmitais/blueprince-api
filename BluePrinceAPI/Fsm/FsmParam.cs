@@ -1,17 +1,27 @@
 using Il2CppSystem.Reflection;
 
-namespace PlayMakerKit
+namespace BluePrinceAPI
 {
     /// <summary>
     /// Which family a field on an FSM object belongs to, and therefore how much
     /// work it is to read, write and serialize.
     ///
-    /// NAMESPACE NOTE: this folder is deliberately NOT under BluePrinceAPI's
-    /// namespace. Nothing here is Blue Prince knowledge - it describes PlayMaker,
-    /// which is middleware many games ship - and keeping it separate means
-    /// extracting it to its own assembly later is a folder move rather than a
-    /// rename across every call site. Same split the documentation already
-    /// enforces between games/&lt;title&gt;/ and games/_shared/.
+    /// PLACEMENT, settled: this is part of BluePrinceAPI, in its namespace, with
+    /// Fsm/ as an organising folder exactly like Rooms/.
+    ///
+    /// It briefly lived in a PlayMakerKit namespace on the theory that PlayMaker
+    /// is middleware and the layer should stay portable. That was the wrong call
+    /// and worth recording, because the reasoning is superficially attractive:
+    /// a namespace inside the same assembly buys no portability at all - real
+    /// separability needs its own project - so it carried the cost of a split
+    /// with none of the benefit. Worse, the split was already violated on arrival,
+    /// since FsmCommit and FsmGuard log through BluePrinceAPI.Plugin.
+    ///
+    /// The documentation split it was copied from (games/_shared vs
+    /// games/&lt;title&gt;) works because those files have different READERS. Code in
+    /// one assembly has one reader. If a second PlayMaker game ever appears,
+    /// extracting this is a real project split, and doing it then with a concrete
+    /// second consumer in hand will produce a better boundary than guessing now.
     /// </summary>
     public enum FsmParamBand
     {

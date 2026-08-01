@@ -1,7 +1,7 @@
 using HutongGames.PlayMaker;
 using UnityEngine;
 
-namespace PlayMakerKit
+namespace BluePrinceAPI
 {
     /// <summary>How strictly an edit refuses to touch a running FSM.</summary>
     public enum FsmEditPolicy
@@ -99,12 +99,12 @@ namespace PlayMakerKit
 
             if (policy == FsmEditPolicy.Warn)
             {
-                BluePrinceAPI.Plugin.Logger?.LogWarning(
+                Plugin.Logger?.LogWarning(
                     $"FsmGuard [{context}]: proceeding on an unsafe target. {reason}");
                 return true;
             }
 
-            BluePrinceAPI.Plugin.Logger?.LogError(
+            Plugin.Logger?.LogError(
                 $"FsmGuard [{context}]: refused. {reason}");
             return false;
         }

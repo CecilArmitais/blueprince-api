@@ -1,7 +1,7 @@
 using System.Collections.Generic;
 using HutongGames.PlayMaker;
 
-namespace PlayMakerKit
+namespace BluePrinceAPI
 {
     /// <summary>Outcome of persisting one state's actions.</summary>
     public readonly struct FsmCommitResult
@@ -154,14 +154,14 @@ namespace PlayMakerKit
             {
                 if (results[i].Ok) continue;
                 failed++;
-                BluePrinceAPI.Plugin.Logger?.LogError($"FsmCommit [{context}] {results[i]}");
+                Plugin.Logger?.LogError($"FsmCommit [{context}] {results[i]}");
             }
 
             if (failed == 0)
-                BluePrinceAPI.Plugin.Logger?.LogInfo(
+                Plugin.Logger?.LogInfo(
                     $"FsmCommit [{context}]: {results.Count} state(s) persisted cleanly.");
             else
-                BluePrinceAPI.Plugin.Logger?.LogError(
+                Plugin.Logger?.LogError(
                     $"FsmCommit [{context}]: {failed} of {results.Count} state(s) FAILED to persist. " +
                     "Those edits will be lost at the next Fsm.Init.");
         }
