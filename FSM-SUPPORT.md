@@ -278,6 +278,73 @@ where they conflict reversibility wins.
 **5.1 Structural schema** mirrors the graph — fsm → states → actions → parameters, plus
 events, globalTransitions and variables. Mechanical.
 
+> **CENSUS, 2026-08-01 — 1500 FSMs, 48022 actions, 247527 parameters.** Measured
+> before designing the schema, and it moved two decisions. Numbers below are from
+> that sweep unless stated.
+>
+> | band | count | share |
+> |---|---|---|
+> | Value | 193175 | 78% |
+> | ObjectRef | 46564 | 19% |
+> | Exotic | 7780 | 3.1% |
+> | Unknown | 8 | — |
+>
+> **Literal vs variable-bound: 97819 literal, 23745 bound — one parameter in five is
+> a REFERENCE.** Flattening those into their current values would silently freeze a
+> fifth of every FSM's dynamic behaviour, so the distinction is load-bearing rather
+> than a nicety.
+>
+> **Where `FsmGameObject` references point** (12771 unset, 3460 set):
+>
+> | target | count | share of set |
+> |---|---|---|
+> | elsewhere in the scene | 1675 | 48% |
+> | a descendant of the owner | 1354 | 39% |
+> | the owner itself | 283 | 8% |
+> | an ancestor of the owner | 148 | 4% |
+> | no transform (pure asset) | 0 | — |
+>
+> **In-hierarchy is only about half.** The proposed order below put it first as "the
+> common case" and that is wrong — it is 52%, near a coin flip. The other half is
+> dominated by POOLED PREFABS: the sampled targets are `KEY D`, `KEY E`, `COMPASS`,
+> `TREASURE MAP` and `DeadEnd1`, i.e. exactly the `Pickup:KEY A` scheme. That scheme
+> is not a fallback, it is co-equal, and it must be as well built as the path one.
+>
+> **The exotic band is not what it looked like:**
+>
+> | type | fields | verdict |
+> |---|---|---|
+> | `FsmEventTarget` | 4303 | **common — decode properly** |
+> | `FsmVar` | 2953 | **common — decode properly** |
+> | `FsmProperty` | 324 | rare — blob |
+> | `AnimationCurve` | 198 | rare — blob |
+> | `FsmArray` | 2 | rare — blob |
+> | `FunctionCall`, `FsmTemplateControl`, `LayoutOption` | **0** | absent in this game |
+>
+> Those two are 93% of the band, and both turn out to be structurally trivial:
+>
+> ```
+> FsmEventTarget : EventTarget target · FsmBool excludeSelf · FsmOwnerDefault gameObject
+>                  FsmString fsmName · FsmBool sendToChildren · PlayMakerFSM fsmComponent
+> FsmVar         : string variableName/objectType · bool useVariable · float/int/bool/string
+>                  /Vector4 values · Object objectReference · FsmArray arrayValue
+> ```
+>
+> Flat structs of primitives plus one object reference each. **The opaque-blob plan
+> is unnecessary for the two that actually matter** and stays only for the genuinely
+> rare three.
+>
+> Two structural facts the schema must handle, both found here: `FsmEventTarget`
+> NESTS an `FsmOwnerDefault` (so wrappers contain wrappers), and it holds a
+> `PlayMakerFSM` — a reference to a COMPONENT, not a GameObject, which is a
+> reference category the proposed order did not cover.
+>
+> **The 8 unknowns were `UnityEngine.Camera` on `CutToCamera.camera`** — a bare Unity
+> object with no PlayMaker wrapper. Phase 0's 400-FSM sweep reported zero unknowns,
+> which is how a taxonomy gap hides: a clean small sample is indistinguishable from
+> complete coverage. Fixed by matching the `UnityEngine.Object` FAMILY via the base
+> chain rather than by name, since no list of Unity types could be complete.
+
 **5.2 The hard problem: object references.** A `GameObject`, `Material` or `Texture`
 cannot be written as a value, and this is what decides whether the format is genuinely
 reversible. Proposed resolution order, most stable first:

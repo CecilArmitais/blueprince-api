@@ -221,10 +221,42 @@ namespace BluePrinceAPI
             if (probe != null && probe.IsEnum)
                 return Make(field, isArray, FsmParamKind.RawEnum, FsmParamBand.Value);
 
+            // A bare UnityEngine.Object held directly by the action, with no PlayMaker
+            // wrapper around it. Found by census rather than by design: 2500 FSMs
+            // turned up UnityEngine.Camera on CutToCamera.camera, which the named-type
+            // switch could never have caught - there is no enumerating every Unity
+            // type an action might reference, so the FAMILY has to be matched.
+            //
+            // Worth noting the smaller sweep missed this entirely: Phase 0 scanned 400
+            // FSMs and reported zero unclassified fields. A clean small sample reads
+            // exactly like complete coverage.
+            if (DerivesFromUnityObject(probe))
+                return Make(field, isArray, FsmParamKind.RawUnityObject, FsmParamBand.ObjectRef);
+
             return new FsmParam(field, FsmParamKind.Unknown, FsmParamBand.Unknown, isArray);
         }
 
         private static FsmParam Make(FieldInfo f, bool isArray, FsmParamKind k, FsmParamBand b)
             => new FsmParam(f, k, b, isArray);
+
+        /// <summary>
+        /// Whether a type is a UnityEngine.Object subclass.
+        ///
+        /// Walks the base chain rather than matching names, so it covers Camera,
+        /// Light, AudioClip, Renderer and anything else an action holds directly -
+        /// including types this code has never heard of, which is the point.
+        /// </summary>
+        private static bool DerivesFromUnityObject(Il2CppSystem.Type type)
+        {
+            var t = type;
+            var depth = 0;
+            while (t != null && depth < 12)
+            {
+                if (t.FullName == "UnityEngine.Object") return true;
+                t = t.BaseType;
+                depth++;
+            }
+            return false;
+        }
     }
 }
