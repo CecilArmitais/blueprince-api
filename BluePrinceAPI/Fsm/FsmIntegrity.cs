@@ -208,9 +208,26 @@ namespace BluePrinceAPI
         private static bool BoundTo(Il2CppSystem.Object wrapper, string variableName)
         {
             var named = wrapper.TryCast<NamedVariable>();
-            if (named == null) return false;
-            var n = named.Name;
-            return !string.IsNullOrEmpty(n) && n == variableName;
+            if (named != null)
+            {
+                var n = named.Name;
+                return !string.IsNullOrEmpty(n) && n == variableName;
+            }
+
+            // FsmOwnerDefault is NOT a NamedVariable - it is a wrapper AROUND one,
+            // holding an FsmGameObject that may itself be variable-bound. Measured:
+            // TryCast<NamedVariable> on it fails, so a scan that stopped at the cast
+            // would silently miss every "use this GameObject variable as the owner"
+            // binding in the game. Those are common - it is the default shape of
+            // every action that acts on something other than its own owner.
+            var owner = wrapper.TryCast<FsmOwnerDefault>();
+            if (owner?.GameObject != null)
+            {
+                var n = owner.GameObject.Name;
+                return !string.IsNullOrEmpty(n) && n == variableName;
+            }
+
+            return false;
         }
 
         /// <summary>

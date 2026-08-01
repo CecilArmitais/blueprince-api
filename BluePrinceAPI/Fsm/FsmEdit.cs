@@ -216,8 +216,7 @@ namespace BluePrinceAPI
             action.Enabled = value;
             if (action.Enabled != value) return FsmEditResult.Fail(what, "write did not take");
 
-            var commit = FsmCommit.Commit(action.State);
-            if (!commit.Ok) return FsmEditResult.Fail(what, $"value set but not persisted: {commit.Failure}");
+            if (!TryPersist(action, what, out var persistFail)) return persistFail;
             return FsmEditResult.Done(what, before.ToString(), value.ToString());
         }
 
@@ -243,8 +242,7 @@ namespace BluePrinceAPI
             if (!FsmReflect.TryWriteRaw(action, param, wrapper, out var failure))
                 return FsmEditResult.Fail(what, failure);
 
-            var commit = FsmCommit.Commit(action.State);
-            if (!commit.Ok) return FsmEditResult.Fail(what, $"value set but not persisted: {commit.Failure}");
+            if (!TryPersist(action, what, out var persistFail)) return persistFail;
 
             return FsmEditResult.Done($"{what}({fieldName})", before,
                                       Describe(FsmReflect.ReadRaw(action, param)));
@@ -287,10 +285,19 @@ namespace BluePrinceAPI
             }
 
             var before = named.Name;
-            named.Name = variableName;
 
-            var commit = FsmCommit.Commit(action.State);
-            if (!commit.Ok) return FsmEditResult.Fail(what, $"bound but not persisted: {commit.Failure}");
+            // SetName, NOT the Name property - the same trap that broke
+            // RenameVariable. Assigning NamedVariable.Name compiles and does not
+            // take, and this call site reported SUCCESS for three test runs because
+            // it verified only that the commit worked, never that the write did.
+            // Fixing one instance of a bug class and not sweeping for the rest is
+            // how it comes back.
+            named.SetName(variableName);
+            if (named.Name != variableName)
+                return FsmEditResult.Fail(what,
+                    $"SetName did not take: '{fieldName}' still reads '{named.Name}'");
+
+            if (!TryPersist(action, what, out var persistFail)) return persistFail;
 
             return FsmEditResult.Done($"{what}({fieldName})",
                                       string.IsNullOrEmpty(before) ? "<literal>" : before,
@@ -377,6 +384,39 @@ namespace BluePrinceAPI
         }
 
         // ── helpers ──────────────────────────────────────────────────────────
+
+
+        /// <summary>
+        /// Persist the state that owns this action, with a diagnosis the caller can
+        /// act on when it cannot be found.
+        ///
+        /// action.State is null on anything rebuilt by a BARE LoadActions(), so a
+        /// perfectly good edit reports "not persisted" for a reason that has nothing
+        /// to do with the edit. Naming the repair in the message is the difference
+        /// between a five-second fix and an afternoon.
+        /// </summary>
+        private static bool TryPersist(FsmStateAction action, string what, out FsmEditResult failure)
+        {
+            failure = default;
+
+            var state = action.State;
+            if (state == null)
+            {
+                failure = FsmEditResult.Fail(what,
+                    "the edit applied but could not be persisted: this action is not wired to a " +
+                    "state (State is null). Actions rebuilt by a bare LoadActions() are unwired - " +
+                    "call FsmStructure.RewireActions(fsm) first, then re-apply.");
+                return false;
+            }
+
+            var commit = FsmCommit.Commit(state);
+            if (!commit.Ok)
+            {
+                failure = FsmEditResult.Fail(what, $"value set but not persisted: {commit.Failure}");
+                return false;
+            }
+            return true;
+        }
 
         /// <summary>A state by name, or null.</summary>
         public static FsmState FindState(Fsm fsm, string name)
