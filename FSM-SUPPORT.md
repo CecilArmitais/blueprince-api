@@ -9,8 +9,70 @@ unlocks the next; nothing here requires the whole stack to land before it pays o
 
 Findings this builds on live in
 [`games/_shared/playmaker.md`](../../Documents/UnityExplorerClaude/games/_shared/playmaker.md)
-and `bridge/NOTES.md` #102. **This document is a plan, not a record of behaviour** — the
-"unknown" markers are real and must not be read as design decisions already taken.
+and `bridge/NOTES.md` #102.
+
+---
+
+## STATUS: all six goals COMPLETE — 2026-08-01
+
+| phase | goal | state |
+|---|---|---|
+| 0 | foundations — taxonomy, accessors, commit choke point, edit guard | **done** |
+| 1 | variable fields — read, write, replace | **done** |
+| 2 | array elements — read, remove, insert, replace | **done** |
+| 3 | whole arrays — read, replace, copy across FSMs | **done** |
+| 4 | FSM — create, destroy, clone, copy | **done** |
+| 5 | JSON export | **done** |
+| 6 | JSON import | **done** |
+
+**Acceptance criterion met against real game content**, not a subject built to suit
+the encoder: Nook's 26-state `Go Items Random` rig round-trips **byte-identically** —
+79130 bytes both ways, 0 problems, 81 actions, 394 parameters. Regression suite is 37
+checks across phases 0–4 plus `copyTo`, all green, with a second byte-identical round
+trip on a controlled subject.
+
+### Two changes to the plan below, made during Phase 6
+
+**`rel:` was removed entirely.** The roadmap assumed relative paths would be the
+common reference scheme. They were a mistake twice over: they encode a dependency the
+importer cannot satisfy — the JSON describes an FSM, not a GameObject tree — and they
+solve a problem that only exists on a path we do not use, since `Instantiate` already
+remaps in-hierarchy references when a room is drafted. Where the object exists,
+absolute finds it and relative does not; where it does not, neither works.
+
+**`copyTo` replaced it.** Each reference is now a findable identity plus an optional
+instruction: a path relative to the FSM's owner, supporting `..`, naming where to
+parent a *copy* of the target. Null means bind to the original, which is the default
+and the reason a pooled prefab is never accidentally duplicated. Typical use is
+import-then-adjust — bring an object along, then reposition it in the same pass.
+
+### Known gaps, both small and both loud
+
+- `FsmObject` / `FsmMaterial` / `FsmTexture` **rebuild** on import. Each needs its own
+  typed constructor; no measured FSM has required one, so they report rather than
+  guess.
+- Materials and textures have no transform, so `asset:<name>` is their only identity
+  and two could collide. Bundle provenance is the real fix and belongs to the manifest
+  layer, not to `FsmRef`.
+
+### What the item pipeline actually needs — measured, not assumed
+
+Mapping Nook's rig showed every reference is one of exactly two kinds, pairing
+one-to-one: `pool:Pickup/KEY A` is the item to spawn, `asset:<room>/…/KEY A SPWN` is
+the placement marker. Everything else the rig touches — inventories, Luck Calculator,
+Metal Detection, Room Text — it reaches at runtime through two PlayMaker GLOBALS
+(`Global Manager`, `Global Persistent`).
+
+**So a room prefab needs no wiring to the item system at all.** A custom room needs
+only: the rig FSM plus a `Room Pickups` proxy on the same node, `<ITEM> SPWN` markers
+as children, and something to send `Begin`. That last one is the sole remaining
+blocker and is a game-side question, not an FSM-support one.
+
+`copyTo` is therefore NOT on the item pipeline's critical path. Its case is porting
+functional machinery — Nook's `Servant Spread` and `Metal Drops` sub-rigs are the
+shape of it. A copied placement marker arrives carrying its source room's coordinates,
+so `copyTo` is not a placement mechanism by itself; the expected pattern is copy then
+fix up, with the caller repositioning the copy immediately after import.
 
 ---
 
@@ -135,7 +197,7 @@ For reference, the status if that ever changes:
 
 ---
 
-## Phase 0 — Foundations
+## Phase 0 — Foundations  ✅ DONE
 
 Everything else assumes these. Small, and pure plumbing.
 
@@ -173,7 +235,7 @@ re-reads, reports. Principle 1 lives here.
 
 ---
 
-## Phase 1 — Scalar fields: read, write, replace  *(goal 1)*
+## Phase 1 — Scalar fields: read, write, replace  *(goal 1)*  ✅ DONE
 
 The easiest tier: no array surgery, no referential integrity.
 
@@ -199,7 +261,7 @@ orphan-reference case is reported rather than silently accepted.
 
 ---
 
-## Phase 2 — Array elements: read, remove, insert, replace  *(goal 2)*
+## Phase 2 — Array elements: read, remove, insert, replace  *(goal 2)*  ✅ DONE
 
 Harder for one reason: **referential integrity**, not the array mechanics.
 
@@ -228,7 +290,7 @@ call on each row of the table above is caught. That table doubles as the test ma
 
 ---
 
-## Phase 3 — Whole arrays: read, replace, copy across FSMs  *(goal 3)*
+## Phase 3 — Whole arrays: read, replace, copy across FSMs  *(goal 3)*  ✅ DONE
 
 Read and replace are trivial once Phase 2 exists. **Cross-FSM copy is the new problem**,
 and it is about ownership rather than data.
@@ -251,7 +313,7 @@ untouched. (That control matters — the same one settled per-instance FSM data 
 
 ---
 
-## Phase 4 — FSM lifecycle: create, destroy, clone, copy  *(goal 4)*
+## Phase 4 — FSM lifecycle: create, destroy, clone, copy  *(goal 4)*  ✅ DONE
 
 Creation is **done and proven**. The rest is mostly composition of Phases 2–3.
 
@@ -270,7 +332,7 @@ Creation is **done and proven**. The rest is mostly composition of Phases 2–3.
 
 ---
 
-## Phase 5 — JSON export  *(goal 5)*
+## Phase 5 — JSON export  *(goal 5)*  ✅ DONE
 
 The first genuinely hard phase. Requirement is **reversibility**, not readability, and
 where they conflict reversibility wins.
@@ -416,7 +478,7 @@ follow-up reader, and the reason it is worth building even though nothing depend
 
 ---
 
-## Phase 6 — JSON import  *(goal 6)*
+## Phase 6 — JSON import  *(goal 6)*  ✅ DONE
 
 Depends on everything above. Mostly ordering discipline.
 
@@ -466,12 +528,18 @@ scheme was attempted and why it failed, per reference.
   readers; code in one assembly has one. If a second PlayMaker game ever appears,
   extracting it then — with a real second consumer to shape the boundary — beats guessing
   the boundary now.
-- **Our JSON schema or PlayMaker-editor-compatible?** Ours is far easier; compatibility
-  would be a large constraint for speculative benefit. Recommend ours, revisit if a real
-  need appears.
-- **Integrity policy default** (refuse / cascade / report) — see Phase 2.
-- **Do we need `FsmTemplate` support?** Deferred; it did not resolve in eval, and nothing
-  needed so far uses it.
+- ~~**Our JSON schema or PlayMaker-editor-compatible?**~~ **DECIDED: ours.** Shipped,
+  and it round-trips real content byte-identically. Compatibility was never priced
+  because no consumer asked for it.
+- ~~**Integrity policy default**~~ **DECIDED: refuse, with an explicit override** that
+  proceeds and leaves the reference hanging. `FsmIntegrityPolicy {Refuse, Force}`.
+- ~~**Reference encoding**~~ **DECIDED:** `owner`, `abs:`, `pool:`, `asset:`,
+  `unresolved:`, each with an optional `copyTo`. No name-only matching anywhere — a
+  path that does not resolve exactly, or resolves more than once, warns and skips.
+  Every leniency tried here became a false-positive generator; three separate bugs of
+  that shape were shipped and caught before the rule was adopted.
+- **Do we need `FsmTemplate` support?** Still deferred; it did not resolve in eval, and
+  nothing built since has needed it.
 
 ## Phase 7 (follow-up) — Offline direct reader
 
@@ -501,8 +569,13 @@ Known obstacles, none investigated yet:
 
 ## Note on sequencing vs the item goal
 
-**Item support is not blocked by any of this.** A guaranteed item spawn already works
-end to end from a hand-built FSM, and needs only Phase 1 plus the existing create recipe.
-Phases 2–6 are the general capability, built deliberately rather than as the minimum for
-items. Worth stating plainly so a slip in Phase 5 is never mistaken for a slip in item
-support.
+**Item support was never blocked by any of this.** A guaranteed item spawn already
+worked end to end from a hand-built FSM before Phase 1 landed. Phases 2–6 are the
+general capability, built deliberately rather than as the minimum for items — stated
+plainly at the time so a slip in Phase 5 would never be mistaken for a slip in item
+support, and worth keeping now that it reads as a prediction that held.
+
+**What remains for items is not FSM work.** The rig is fully expressible in JSON and
+self-bootstraps its outside world from PlayMaker globals. The open question is who
+sends `Begin` to a room the API built. That is a game-integration question and it
+belongs to the item roadmap, not here.

@@ -289,14 +289,17 @@ than none.
 
 ## Long term
 
-### Custom FSM support — prerequisite for everything below
+### Custom FSM support — ✅ BUILT
 
-> **Now scoped in its own document: [`FSM-SUPPORT.md`](FSM-SUPPORT.md).** Since this was
-> written, an FSM built entirely from scratch at runtime has been shown to run and do
-> real work — no template, no cloned FSM, no copied action. The "much larger job" below
-> is real but is no longer a category of unknown; it is a phased build, ordered easiest
-> first, and item placement needs only its first phase. The paragraphs below stand as the
-> original framing.
+> **DONE, all six goals — see [`FSM-SUPPORT.md`](FSM-SUPPORT.md).** Field read/write,
+> array element and whole-array operations, FSM create/destroy/clone/copy, and a
+> lossless JSON export/import round trip. Verified against real game content: Nook's
+> 26-state `Go Items Random` rig round-trips byte-identically, plus a 37-check
+> regression suite.
+>
+> The paragraphs below are the **original framing, kept as written**. They are no
+> longer a plan; they record what was unknown before the work, including the
+> then-reasonable belief that this was "a much larger job" of uncertain shape.
 
 Today a custom door borrows one of the game's FSM templates and we tune its values
 on the instance. That is enough for hinged doors and nothing else, because ALL door
@@ -347,10 +350,31 @@ the same pattern already working for doors, where a marker becomes a `doors[]` r
 read off its transform.
 
 So the authoring half is a solved shape: a `BpItem` marker, stripped at export, becoming
-a placement record. What is NOT established is the runtime half — what the game's items
-actually are, whether they are prefabs, Addressables content or FSM-driven spawns, and
-whether one can be created outside the room that owns it. That research has not been
-done, and it gates everything else here.
+a placement record.
+
+**The runtime half is now established.** Items are **pooled prefabs**, spawned by an
+FSM that lives on the room itself, and the pipeline is fully mapped — see
+[`item-spawning.md`](../../Documents/UnityExplorerClaude/games/blue-prince/item-spawning.md)
+and the measurement summary in [`FSM-SUPPORT.md`](FSM-SUPPORT.md). In short:
+
+- A room's items come from a `Go Items Random` FSM on a `_GAMEPLAY/_Pickup Items` node,
+  alongside a `PlayMakerArrayListProxy` named `Room Pickups`.
+- Every reference that FSM holds is one of exactly two kinds: the **item**, a pooled
+  prefab (`pool:Pickup/KEY A`), and the **placement**, a marker transform inside the
+  room's own hierarchy (`KEY A SPWN`). They pair one-to-one on each `PmtSpawn`.
+- Everything else — inventories, the Luck Calculator, Metal Detection, Room Text — is
+  reached at runtime through two PlayMaker **globals**, so a room prefab needs no
+  wiring to the item system at all.
+- Guaranteed spawns (Nook's key) are an unconditional `PmtSpawn` upstream of the
+  luck-driven draw, which is why luck cannot suppress them.
+
+A `BpItem` marker therefore maps cleanly onto a `<ITEM> SPWN` transform plus a
+`PmtSpawn` in generated FSM JSON, with no `copyTo` needed — the item is bound to the
+pool, never copied, and the marker is the author's own object.
+
+**One question is still open and is the actual blocker: who sends `Begin`?** A stock
+room's root FSM relays it; an API-built room has no root FSM, so the rig would sit on
+its first state forever. Resolving that is game-integration work, not FSM work.
 
 ### Window support — research first
 
