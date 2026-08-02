@@ -223,14 +223,62 @@ value read live, not merely by document bytes.
 > import takes the element type - but no measured content exercises one, and
 > `IgnoreEvents+EventType[]` exists. Recorded rather than claimed.
 
-### Known gaps, both small and both loud
+### Asset references - the gap that was filed as "small"
 
-- `FsmObject` / `FsmMaterial` / `FsmTexture` **rebuild** on import. Each needs its own
-  typed constructor; no measured FSM has required one, so they report rather than
-  guess.
-- Materials and textures have no transform, so `asset:<name>` is their only identity
-  and two could collide. Bundle provenance is the real fix and belongs to the manifest
-  layer, not to `FsmRef`.
+Both bullets that used to sit here were wrong, and wrongly sized:
+
+> - `FsmObject` / `FsmMaterial` / `FsmTexture` **rebuild** on import. Each needs its own
+>   typed constructor; **no measured FSM has required one**, so they report rather than
+>   guess.
+> - Materials and textures have no transform, so `asset:<name>` is their only identity
+>   and **two could collide**.
+
+Nothing had been measured. **7229 of the 9942 non-null object references in the game -
+73% - could not import**, and the collisions were not hypothetical.
+
+The deeper of the two faults was in `Encode`, not in the missing rebuild. An asset with
+no transform fell through to `asset:<name>`, and the `asset:` READER matches a transform
+PATH against `Resources.FindObjectsOfTypeAll<Transform>()`. An AudioClip cannot appear in
+that population. The encoding was not weak, it was addressed to the wrong index - so
+every one of these references was unresolvable by construction, and no amount of care on
+the reader's side would have helped.
+
+`uobj:<TypeFullName>:<name>` replaces it, resolving through
+`Resources.FindObjectsOfTypeAll(type)`. Split on the FIRST colon: a type name never
+contains one, an asset name might. A separate scheme rather than a smarter `asset:`
+reader, because the two search different populations and the prefix is what tells the
+importer which.
+
+Identity strength is per-type, and measured rather than assumed:
+
+| type | refs | resolve uniquely | ambiguous |
+|---|---|---|---|
+| AudioClip | 3036 | 3033 | 3 |
+| Material | 2879 | 2839 | 40 |
+| Mesh | 752 | 374 | **378** |
+| Texture2D | 415 | 24 | **391** |
+| ActionButtonPairData | 121 | 121 | 0 |
+| AudioMixer | 26 | 26 | 0 |
+
+**6417 of 7229 resolve; 812 are refused.** Refused, never first-wins - `Letter A` names
+two Meshes and `Outline` two Materials, and picking one would wire an FSM to a plausible
+wrong asset that nothing downstream would catch. Texture2D is bad enough (24 of 415)
+that a document relying on one should expect refusal; bundle provenance is the real fix
+there and belongs to the manifest layer, not to `FsmRef`.
+
+**`NOT FOUND` was 0 for every type**, which is what makes the scheme viable at all: an
+asset an FSM holds a live reference to is by definition loaded, so it is in the
+population when another document asks for it by name.
+
+`copyTo` is refused on an asset reference rather than ignored. The general path would
+clone the AudioClip, fail to find a transform on the clone, report a confusing error and
+leave the duplicate behind.
+
+Verified on a stock door: 3 FSMs, all byte-identical (211069, 21148, 2007), the three
+AudioClip refs resolving to the **same instance IDs** as the originals rather than
+merely the same names, Nook's rig unaffected at 79170 as a control, and an FSM
+referencing the ambiguous `Outline` Material **refused** - without that last one, the
+successes would not distinguish resolution from guessing.
 
 ### What the item pipeline actually needs — measured, not assumed
 

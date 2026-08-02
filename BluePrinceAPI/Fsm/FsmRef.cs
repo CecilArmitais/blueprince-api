@@ -32,6 +32,7 @@ namespace BluePrinceAPI
     ///   abs:Root/A/B              full scene path
     ///   pool:Pickup/KEY A         a prefab registered with a PathologicalGames pool
     ///   asset:Room/Path/DeadEnd1  a non-scene object, by FULL PATH, no pool entry
+    ///   uobj:&lt;Type&gt;:&lt;name&gt;        an asset with NO transform, by type and name
     ///   unresolved:&lt;reason&gt;       encodable identity not found - never silent
     ///
     /// The prefix IS the scheme, so an importer can dispatch on it and fail
@@ -56,10 +57,24 @@ namespace BluePrinceAPI
             var transform = TransformOf(target);
 
             // Not a GameObject/Component at all - a Material, Texture, AudioClip.
-            // These are assets by nature; name is the only identity available
-            // without bundle provenance, which the manifest layer owns, not this one.
+            //
+            // These used to encode as `asset:<name>`, which could never resolve: the
+            // `asset:` reader matches a TRANSFORM PATH against Transforms, and these
+            // objects have no transform and so cannot appear in that population. It
+            // was not a near miss, it was a category error, and it silently disabled
+            // 7229 of the 9942 non-null object references in the game - 73%, spread
+            // over AudioClip, Material, Mesh, Texture2D, AudioMixer and one game type.
+            //
+            // A separate scheme rather than a smarter `asset:` reader, because the two
+            // resolve against different populations and the prefix is what tells the
+            // importer which. The TYPE is carried because resolution needs it -
+            // FindObjectsOfTypeAll is per-type - and because it narrows the namespace
+            // a name has to be unique within.
             if (transform == null)
-                return "asset:" + (target.name ?? "");
+            {
+                var t = target.GetIl2CppType();
+                return "uobj:" + (t == null ? "" : t.FullName) + ":" + (target.name ?? "");
+            }
 
             // STEP 0: scene or asset? This decides the family - pooled prefabs get
             // the pool's own name for them, which is stabler than any path.
@@ -266,6 +281,63 @@ namespace BluePrinceAPI
                     return false;
                 }
 
+                case "uobj":
+                {
+                    // "<TypeFullName>:<name>" - split on the FIRST colon, because a
+                    // type name never contains one and an asset name might.
+                    var cut = id.IndexOf(':');
+                    if (cut < 0)
+                    {
+                        problem = $"malformed uobj ref '{id}' - expected <type>:<name>";
+                        return false;
+                    }
+                    var typeName = id.Substring(0, cut);
+                    var assetName = id.Substring(cut + 1);
+
+                    var type = FindType(typeName);
+                    if (type == null)
+                    {
+                        problem = $"no type '{typeName}' in this build";
+                        return false;
+                    }
+
+                    Object hit = null;
+                    var seen = 0;
+                    var population = Resources.FindObjectsOfTypeAll(type);
+                    for (var i = 0; i < population.Length; i++)
+                    {
+                        var o = population[i];
+                        if (o == null || o.name != assetName) continue;
+                        seen++;
+                        hit = o;
+                    }
+
+                    if (seen == 0)
+                    {
+                        // Distinguish "never loaded" from "does not exist" as far as we
+                        // can: an empty population is the loader's problem, a non-empty
+                        // one that lacks the name is the document's.
+                        problem = population.Length == 0
+                            ? $"no {typeName} is loaded at all, so '{assetName}' cannot be found"
+                            : $"no {typeName} named '{assetName}' among {population.Length} loaded";
+                        return false;
+                    }
+                    if (seen > 1)
+                    {
+                        // Refused rather than first-wins, matching `asset:`. Type+name
+                        // is a strong identity for some types and a weak one for
+                        // others - measured: unique for 3033 of 3036 AudioClip refs
+                        // and 2839 of 2879 Material refs, but only 374 of 752 for Mesh
+                        // and 24 of 415 for Texture2D. Guessing would wire an FSM to a
+                        // plausible wrong asset, which nothing downstream would catch.
+                        problem = $"{seen} objects of type {typeName} are named '{assetName}'; cannot choose";
+                        return false;
+                    }
+
+                    result = hit;
+                    return true;
+                }
+
                 case "asset":
                 {
                     var matches = FindAssetsByPath(id);
@@ -335,6 +407,49 @@ namespace BluePrinceAPI
 
             problem = $"no FSM '{fsmName}' #{ordinal} on '{objectRef}' ({seen} with that name)";
             return false;
+        }
+
+        // Type lookups are cached including MISSES: a document naming a type this build
+        // does not have will name it once per parameter, and the assembly walk is the
+        // expensive branch.
+        private static readonly Dictionary<string, Il2CppSystem.Type> _typeCache
+            = new Dictionary<string, Il2CppSystem.Type>();
+
+        /// <summary>
+        /// A type from its full name.
+        ///
+        /// <c>Type.GetType</c> alone is enough in practice - IL2CPP merges everything
+        /// into one runtime image, so it finds <c>UnityEngine.AudioClip</c> and the
+        /// game's own <c>BluePrince.ActionButtonPairData</c> alike, which the CLR
+        /// semantics of "calling assembly plus mscorlib" would not lead you to expect.
+        /// The assembly walk stays as a fallback because that behaviour is a property
+        /// of this runtime rather than a documented guarantee, and 87 assemblies is a
+        /// cheap thing to be sure about.
+        /// </summary>
+        private static Il2CppSystem.Type FindType(string fullName)
+        {
+            if (string.IsNullOrEmpty(fullName)) return null;
+            if (_typeCache.TryGetValue(fullName, out var cached)) return cached;
+
+            Il2CppSystem.Type found = null;
+            try { found = Il2CppSystem.Type.GetType(fullName); }
+            catch (System.Exception) { }
+
+            if (found == null)
+            {
+                Il2CppSystem.Reflection.Assembly[] assemblies = null;
+                try { assemblies = Il2CppSystem.AppDomain.CurrentDomain.GetAssemblies(); }
+                catch (System.Exception) { }
+
+                for (var i = 0; assemblies != null && i < assemblies.Length && found == null; i++)
+                {
+                    try { found = assemblies[i].GetType(fullName); }
+                    catch (System.Exception) { }
+                }
+            }
+
+            _typeCache[fullName] = found;
+            return found;
         }
 
         private static Transform FindByAbsolutePath(string path)

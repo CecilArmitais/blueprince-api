@@ -797,20 +797,42 @@ namespace BluePrinceAPI
                 }
 
                 // ── other object-reference wrappers ──────────────────────────
+                //
+                // "No measured FSM has required one yet" was wrong, and wrong by a lot:
+                // 7229 references across the game land here, and every door carries
+                // three. It read as true because the accepted subject - Nook's item rig
+                // - happens to use none, the same blind spot that let RawEnum ship
+                // unimplemented. Two holes, one cause: a single subject standing in for
+                // a population nobody had counted.
                 case FsmParamKind.FsmObject:
+                {
+                    var x = new FsmObject(boundTo ?? "");
+                    if (boundTo != null) return x;
+                    if (TryResolveAsset(spec, owner, label, result, out var o)) x.Value = o;
+                    return x;
+                }
                 case FsmParamKind.FsmMaterial:
+                {
+                    var x = new FsmMaterial(boundTo ?? "");
+                    if (boundTo != null) return x;
+                    if (TryResolveAsset(spec, owner, label, result, out var o))
+                        x.Value = o == null ? null : o.TryCast<Material>();
+                    return x;
+                }
                 case FsmParamKind.FsmTexture:
                 {
-                    var encoded = Text(spec, "ref");
-                    if (encoded != null
-                        && !FsmRef.TryResolve(encoded, owner, out _, out var objProblem))
-                        result.Problems.Add($"{label}: {objProblem}");
-                    // The wrapper types differ but all carry a UnityEngine.Object;
-                    // rebuilding them needs a typed constructor per kind, which no
-                    // measured FSM has required yet. Reported so it cannot pass
-                    // silently if one ever does.
-                    result.Problems.Add($"{label}: rebuilding {kind} is not implemented");
-                    return null;
+                    var x = new FsmTexture(boundTo ?? "");
+                    if (boundTo != null) return x;
+                    if (TryResolveAsset(spec, owner, label, result, out var o))
+                        x.Value = o == null ? null : o.TryCast<Texture>();
+                    return x;
+                }
+
+                // A bare UnityEngine.Object field, with no PlayMaker wrapper around it.
+                case FsmParamKind.RawUnityObject:
+                {
+                    TryResolveAsset(spec, owner, label, result, out var o);
+                    return o;
                 }
 
                 default:
@@ -877,6 +899,44 @@ namespace BluePrinceAPI
             }
             cloneTransform.SetParent(destination, false);
             resolved = clone;
+            return true;
+        }
+
+        /// <summary>
+        /// Resolve a reference to an ASSET - AudioClip, Material, Mesh, ScriptableObject.
+        ///
+        /// Separate from <see cref="TryResolveRef"/> for one reason: <c>copyTo</c> is
+        /// meaningless here and its machinery is actively wrong. Copying means clone,
+        /// then reparent under the owner, and an asset has nothing to reparent - the
+        /// general path would Instantiate a duplicate AudioClip, fail to find a
+        /// transform on it, report a confusing error and leave the clone behind. So it
+        /// is refused up front, by name, before anything is created.
+        ///
+        /// Returns false only when a reference was PRESENT and could not be honoured.
+        /// An absent ref is a legitimately null value, not a failure.
+        /// </summary>
+        private static bool TryResolveAsset(JsonElement spec, Transform owner, string label,
+                                            FsmImportResult result, out Object resolved)
+        {
+            resolved = null;
+
+            var encoded = Text(spec, "ref");
+            if (encoded == null) return true;                 // legitimately unset
+
+            if (Text(spec, "copyTo") != null)
+            {
+                result.Problems.Add(
+                    $"{label}: copyTo is not meaningful for an asset reference - "
+                    + "there is no hierarchy to copy it into");
+                return false;
+            }
+
+            if (!FsmRef.TryResolve(encoded, owner, out resolved, out var problem))
+            {
+                result.Problems.Add($"{label}: {problem}");
+                resolved = null;
+                return false;
+            }
             return true;
         }
 
