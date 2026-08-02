@@ -407,6 +407,32 @@ What remains is authoring, not investigation: a minimal root relay
 (`State 1 --Begin--> State 2 [SendEvent Begin -> _Pickup Items]`) plus the rig,
 installed together with `FromJsonBatch`.
 
+### STRETCH: show real items at their markers, in the Editor
+
+An item marker is an empty transform named `<ITEM NAME> SPWN`. Get the name wrong and
+nothing spawns, silently — the exact failure that cost several drafts while proving the
+pipeline. Two ways to catch it:
+
+- a validation rule, which needs the game's pool contents and so cannot run in the
+  Editor at all; or
+- **draw the actual item at the marker**, so a correct name is visible and a wrong one
+  is visibly empty.
+
+The second is strictly better. It is self-explaining, needs no error text, and gives an
+author the thing they actually want — seeing their room furnished while they build it.
+It also makes placement judgeable: an item's real size tells you whether it is inside a
+bench.
+
+The groundwork exists. [`reading-game-bundles-in-unity-editor.md`](../../Documents/UnityExplorerClaude/research/reading-game-bundles-in-unity-editor.md)
+establishes that the game's bundles load in the Editor, that meshes come back fully
+readable, and — critically — how to keep **display only** a structural property rather
+than a promise: reference game assets by string, resolve at Editor load, never
+`CreateAsset` them into the project, and strip the reference component at export with
+the same pass that strips authoring markers.
+
+Out of scope for now, and deliberately: it is authoring comfort, not capability. Items
+work without it.
+
 ### Window support — research first
 
 `WallType.Window` already exists and is already handled at the edges: the validator
