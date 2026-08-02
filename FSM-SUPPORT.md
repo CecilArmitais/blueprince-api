@@ -223,6 +223,74 @@ value read live, not merely by document bytes.
 > import takes the element type - but no measured content exercises one, and
 > `IgnoreEvents+EventType[]` exists. Recorded rather than claimed.
 
+### The fidelity audit - what the format does NOT carry
+
+Prompted by the template question, every type the document describes was enumerated
+against what the writers actually emit. The answer is that the format was built outward
+from what the item pipeline needed and never checked against the object model.
+
+**Byte-identity cannot detect any of this, ever.** Exporter and importer share one blind
+spot, so a field NEITHER reads round-trips perfectly. The criterion proves
+`export(import(export(x))) == export(x)` - self-consistency of the format, silent about
+everything the format ignores. That is precisely why these accumulated: `RawEnum`, the
+asset references, and now three more tiers, none of which the suite could have caught.
+
+> A fidelity test must compare the LIVE OBJECT against the rebuilt one, field by field.
+> Comparing two documents only ever tests the document.
+
+Every verdict below was taken by round-tripping a subject **that actually sets the
+field**. The first pass reported `colorIndex`, `showInInspector` and `isSystemEvent` as
+"preserved" - all three were all-default subjects, and all three flipped to LOST once a
+real one was used. A field comparison without a positive control is not evidence.
+
+#### Tier 1 - parameters that block import outright
+
+**2775 of 12276 FSMs (22.6%) cannot be imported at all.** One unimplemented kind is a
+`Problem`, and one problem tears the whole import down.
+
+| kind | FSMs | params |
+|---|---|---|
+| `FsmProperty` | 1955 | 8215 |
+| `AnimationCurve` | 1083 | 3219 |
+| `FsmEnum` | 210 | 1439 |
+| `FsmArray` | 16 | 315 |
+| `RawColor` | 15 | 26 |
+
+`RawVector2/3`, `RawRect`, `RawQuaternion`, `FunctionCall`, `LayoutOption` and
+`FsmTemplateControl` are classified but unused in this game - 0 occurrences each.
+
+#### Tier 2 - silently dropped: import succeeds, behaviour changes
+
+| member | population | verdict |
+|---|---|---|
+| `Fsm.handleTriggerEnter` | 1110 FSMs | **LOST** - behavioural |
+| `Fsm.handleTriggerExit` | 1021 FSMs | **LOST** - behavioural |
+| `FsmState.maxLoopCount` | 3880 states | **LOST** - behavioural |
+| `NamedVariable.showInInspector` | 6124 vars | **LOST** - template/inspector exposure |
+| `FsmState.colorIndex` | 4888 states | **LOST** - cosmetic |
+| `PlayMakerFSM.fsmTemplate` | every templated FSM | **LOST** - see above |
+
+The trigger flags are the sharp end: PlayMaker does **not** recompute them from the
+actions. Measured on three subjects (`Hole Trigger`, `Camera Target 2`, `Camera Target
+3`), every one imported with `ok=True`, produced a byte-identical document, and came back
+deaf to `OnTriggerEnter`. A room designer authoring a trigger-driven FSM currently gets a
+dead one out of the loader.
+
+#### Tier 3 - checked, and genuinely fine
+
+`FsmStateAction.blocksFinish` (258117 of 258121 actions set it) and `autoName` both
+survive - `LoadActions` reconstructs them. And these are **0 across the entire game**, so
+there is nothing to lose: `action.name`, `NamedVariable.tooltip`, `networkSync`,
+`FsmTransition.linkStyle`, `Fsm.manualUpdate`, `Fsm.maxLoopCount`, `locked`, `watermark`,
+`outputVariables`, and every collision handler.
+
+#### Untested
+
+Recorded rather than assumed: `FsmEvent.isSystemEvent` (9550 - its subject was blocked by
+`FsmProperty`), `Fsm.RestartOnEnable` (883 set it False), `FsmState.HandlesOnEvent` (4),
+`isBreakpoint` (17), `hideUnused` (15), `FsmTransition.colorIndex` (10),
+`outVariableIndices` (49), `_defaultVariableValues` (1), `FsmVariables.categories`.
+
 ### Templates are NOT handled, and byte-identity has a precondition
 
 **`PlayMakerFSM.FsmTemplate` is not exported, not imported, and not represented.**
