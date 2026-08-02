@@ -62,13 +62,21 @@ namespace BluePrinceAPI
             if (transform == null)
                 return "asset:" + (target.name ?? "");
 
-            // STEP 0: scene or asset? This decides the family, and getting it wrong
-            // means emitting a path for something that has none.
+            // STEP 0: scene or asset? This decides the family - pooled prefabs get
+            // the pool's own name for them, which is stabler than any path.
+            //
+            // But an asset still has a HIERARCHY. Emitting only the leaf name here
+            // was a plain mistake, from conflating "not in a scene" with "has no
+            // path": 37 prefabs each contain a KEY A SPWN and 56 contain a
+            // TRUNK SPWN, so the bare name identified nothing and TryResolve
+            // correctly refused to guess between them. The path was already known to
+            // be sufficient - the ambiguity census found zero same-named siblings
+            // anywhere along 1772 target paths - so this reuses it.
             if (!InScene(target))
             {
                 var pooled = LookupPool(transform);
                 if (pooled != null) return pooled;
-                return "asset:" + (transform.name ?? "");
+                return "asset:" + AbsolutePath(transform);
             }
 
             if (owner != null)
@@ -218,5 +226,163 @@ namespace BluePrinceAPI
 
         /// <summary>Drop the cached pool index; call after pools change.</summary>
         public static void InvalidatePoolIndex() => _poolIndex = null;
+
+        // ── RESOLVE: the mirror of Encode ────────────────────────────────────
+
+        /// <summary>
+        /// Turn an encoded reference back into an object.
+        ///
+        /// Reports WHY it failed rather than returning a bare null, because null is
+        /// also a legitimate encoded value ("this field is unset") and the two must
+        /// not be confused. An importer that cannot tell "deliberately empty" from
+        /// "could not find it" will happily build a broken FSM and call it a success.
+        ///
+        /// Dispatches on the scheme prefix rather than trying each interpretation in
+        /// turn: guessing would let a scene path accidentally match an asset name and
+        /// resolve to the wrong object, which is the failure the prefixes exist to
+        /// prevent.
+        /// </summary>
+        public static bool TryResolve(string encoded, Transform owner,
+                                      out Object result, out string problem)
+        {
+            result = null;
+            problem = null;
+
+            if (encoded == null) return true;                       // legitimately unset
+            if (encoded.StartsWith(Unresolved))
+            {
+                problem = "reference was already unresolved at export: " + encoded;
+                return false;
+            }
+
+            if (encoded == "owner")
+            {
+                if (owner == null) { problem = "scheme 'owner' but no owner supplied"; return false; }
+                result = owner.gameObject;
+                return true;
+            }
+
+            var split = encoded.IndexOf(':');
+            if (split < 0) { problem = $"no scheme prefix in '{encoded}'"; return false; }
+            var scheme = encoded.Substring(0, split);
+            var id     = encoded.Substring(split + 1);
+
+            switch (scheme)
+            {
+                case "rel":
+                {
+                    if (owner == null) { problem = "scheme 'rel' but no owner supplied"; return false; }
+                    var found = owner.Find(id);
+                    if (found == null) { problem = $"no child '{id}' under '{owner.name}'"; return false; }
+                    result = found.gameObject;
+                    return true;
+                }
+
+                case "abs":
+                {
+                    var found = FindByAbsolutePath(id);
+                    if (found == null) { problem = $"no scene object at '{id}'"; return false; }
+                    result = found.gameObject;
+                    return true;
+                }
+
+                case "pool":
+                {
+                    if (_poolIndex == null) BuildPoolIndex();
+                    foreach (var pair in _poolIndex)
+                        if (pair.Value == encoded)
+                        {
+                            var t = FindTransformByInstanceId(pair.Key);
+                            if (t == null) { problem = $"pool entry '{id}' no longer resolves"; return false; }
+                            result = t.gameObject;
+                            return true;
+                        }
+                    problem = $"no pooled prefab '{id}'";
+                    return false;
+                }
+
+                case "asset":
+                {
+                    var matches = FindAssetsByName(id);
+                    if (matches.Count == 0) { problem = $"no asset named '{id}'"; return false; }
+                    if (matches.Count > 1)
+                    {
+                        // Reported, not silently first-wins. Encode has no better
+                        // identity for a non-pooled asset, so ambiguity here is a
+                        // real limit of the format rather than a bug to paper over.
+                        problem = $"{matches.Count} assets named '{id}'; cannot choose";
+                        return false;
+                    }
+                    result = matches[0].gameObject;
+                    return true;
+                }
+            }
+
+            problem = $"unknown scheme '{scheme}'";
+            return false;
+        }
+
+        private static Transform FindByAbsolutePath(string path)
+        {
+            if (string.IsNullOrEmpty(path)) return null;
+            var parts = path.Split('/');
+
+            Transform node = null;
+            var all = Resources.FindObjectsOfTypeAll<Transform>();
+            for (var i = 0; i < all.Length; i++)
+            {
+                var t = all[i];
+                if (t == null || t.parent != null) continue;
+                if (t.name != parts[0]) continue;
+                if (!t.gameObject.scene.IsValid()) continue;
+                node = t;
+                break;
+            }
+            if (node == null) return null;
+
+            for (var i = 1; i < parts.Length && node != null; i++)
+                node = node.Find(parts[i]);
+            return node;
+        }
+
+        /// <summary>
+        /// Assets matching an encoded identity.
+        ///
+        /// Matches the FULL PATH, not the leaf. Leaf names are heavily duplicated
+        /// among assets - 37 prefabs contain a KEY A SPWN, 56 a TRUNK SPWN - which is
+        /// the opposite of the scene-root population where 377 names were 377
+        /// distinct. Two different populations; measuring one told us nothing about
+        /// the other.
+        ///
+        /// A bare leaf name is still accepted, because JSON written before the path
+        /// fix contains them. It will usually be ambiguous and refused, which is the
+        /// right outcome - but refusing to even look would turn a recoverable file
+        /// into an unreadable one.
+        /// </summary>
+        private static List<Transform> FindAssetsByName(string identity)
+        {
+            var hits = new List<Transform>();
+            var isPath = identity.IndexOf('/') >= 0;
+            var leaf = isPath ? identity.Substring(identity.LastIndexOf('/') + 1) : identity;
+
+            var all = Resources.FindObjectsOfTypeAll<Transform>();
+            for (var i = 0; i < all.Length; i++)
+            {
+                var t = all[i];
+                if (t == null || t.name != leaf) continue;
+                if (t.gameObject.scene.IsValid()) continue;   // assets only
+                if (isPath && AbsolutePath(t) != identity) continue;
+                hits.Add(t);
+            }
+            return hits;
+        }
+
+        private static Transform FindTransformByInstanceId(int id)
+        {
+            var all = Resources.FindObjectsOfTypeAll<Transform>();
+            for (var i = 0; i < all.Length; i++)
+                if (all[i] != null && all[i].GetInstanceID() == id) return all[i];
+            return null;
+        }
     }
 }
