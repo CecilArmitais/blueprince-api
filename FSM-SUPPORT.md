@@ -46,6 +46,42 @@ parent a *copy* of the target. Null means bind to the original, which is the def
 and the reason a pooled prefab is never accidentally duplicated. Typical use is
 import-then-adjust — bring an object along, then reposition it in the same pass.
 
+### Added after the six: batch import (`FromJsonBatch`)
+
+FSMs reference each other. `FsmEventTarget.fsmComponent` is a direct `PlayMakerFSM`
+reference, and an unresolved one is a **problem**, which tears the whole import down —
+so a mutually-referencing pair could not be installed in **any** order, and even a
+one-way dependency forced the caller to topologically sort documents they did not
+write. Measured, not assumed:
+
+```
+SOLO IMPORT ok=False  problems=1
+  - SendEvent.eventTarget.fsmComponent: no FSM 'XREF B' #0 on 'owner' (0 with that name)
+```
+
+`FromJsonBatch` runs two passes across the whole set — reserve a blank, correctly-named
+component for every document, then populate each. After pass 1 every component is
+findable by name and ordinal, so pass 2 resolves references in any direction.
+Populating swaps the `Fsm` on a component that already exists; references point at the
+**component**, whose identity never changes, which is why refs taken during pass 2 stay
+valid. Rollback is batch-wide: one failure destroys everything the batch created.
+
+`FromJson` is now literally a batch of one, so there is a single code path rather than
+two that can drift.
+
+Two limits, both stated in the class comment rather than left implicit: ordinals come
+from attach order, which is batch order, and a `fsmComponent` ref carries the ordinal
+from the *source* game; and `copyTo` creates its objects during pass 2, so one document
+referencing another's `copyTo`-created object is still order-dependent (no measured
+content does this, and it is not built on speculation).
+
+> **No existing FSM in the game can exercise this.** A sweep of all 12047 live FSMs
+> found 87 real `fsmComponent` references and **zero** of them same-host or mutual —
+> every one points across objects, encoding as `abs:…` to a target that already exists.
+> The feature is justified by the authoring case, and its test subject has to be
+> constructed. That is fine; what is not fine is then asking a constructed subject a
+> round-trip question. Byte-identity is asserted on **Nook's real rig only**.
+
 ### Known gaps, both small and both loud
 
 - `FsmObject` / `FsmMaterial` / `FsmTexture` **rebuild** on import. Each needs its own

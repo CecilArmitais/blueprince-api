@@ -11,6 +11,14 @@ namespace BluePrinceAPI
         public bool Ok => Problems.Count == 0 && Component != null;
         public PlayMakerFSM Component { get; internal set; }
         public List<string> Problems { get; } = new List<string>();
+
+        /// <summary>
+        /// Things the importer CHANGED rather than refused. Not failures - Ok ignores
+        /// them - but never silent either, because the one place this importer must
+        /// not be quietly lenient is the format people author by hand.
+        /// </summary>
+        public List<string> Notes { get; } = new List<string>();
+
         public int States { get; internal set; }
         public int Actions { get; internal set; }
         public int Params { get; internal set; }
@@ -18,8 +26,61 @@ namespace BluePrinceAPI
         public override string ToString()
             => Ok
                 ? $"imported '{Component.FsmName}': {States} state(s), {Actions} action(s), {Params} param(s)"
+                  + (Notes.Count > 0 ? $", {Notes.Count} note(s)" : "")
                 : $"import FAILED with {Problems.Count} problem(s)"
                   + (Problems.Count > 0 ? ": " + Problems[0] : "");
+    }
+
+    /// <summary>One entry in a batch: a document, where to put it, an optional rename.</summary>
+    public sealed class FsmImportItem
+    {
+        public string Json { get; }
+        public GameObject Host { get; }
+        public string NameOverride { get; }
+
+        public FsmImportItem(string json, GameObject host, string nameOverride = null)
+        {
+            Json = json;
+            Host = host;
+            NameOverride = nameOverride;
+        }
+    }
+
+    /// <summary>Outcome of a batch. All or nothing: one failure rolls back every FSM.</summary>
+    public sealed class FsmBatchImportResult
+    {
+        public List<FsmImportResult> Results { get; } = new List<FsmImportResult>();
+
+        /// <summary>Batch-level problems - rollback notices, an empty batch.</summary>
+        public List<string> Problems { get; } = new List<string>();
+
+        public bool Ok
+        {
+            get
+            {
+                if (Problems.Count > 0 || Results.Count == 0) return false;
+                for (var i = 0; i < Results.Count; i++)
+                    if (!Results[i].Ok) return false;
+                return true;
+            }
+        }
+
+        public override string ToString()
+        {
+            if (Ok)
+            {
+                int states = 0, actions = 0;
+                for (var i = 0; i < Results.Count; i++)
+                { states += Results[i].States; actions += Results[i].Actions; }
+                return $"imported {Results.Count} FSM(s): {states} state(s), {actions} action(s)";
+            }
+
+            var failed = 0;
+            for (var i = 0; i < Results.Count; i++)
+                if (!Results[i].Ok) failed++;
+            return $"batch FAILED: {failed} of {Results.Count} FSM(s), nothing installed"
+                   + (Problems.Count > 0 ? " - " + Problems[0] : "");
+        }
     }
 
     /// <summary>
@@ -33,19 +94,52 @@ namespace BluePrinceAPI
     ///   1  create the Fsm and EVERY state by name, so transitions have targets
     ///   2  events, then transitions and globalTransitions
     ///   3  variables
-    ///   4  ATTACH - Fsm.Init runs here and clears actions[]
-    ///   5  install actions and resolve their parameters   <- must be after 4
+    ///   4  ASSIGN to the component - Fsm.Init runs here and clears actions[]
+    ///   5  install actions and resolve their parameters   &lt;- must be after 4
     ///   6  SaveActions, or the next Init throws step 5 away
     ///   7  read back and verify
     ///
     /// Steps 4-6 are the ordering trap that has appeared in every phase of this
     /// work. The importer is the one place it must be impossible to get wrong.
     ///
+    /// ── AND ONE ORDER ABOVE THAT: RESERVE, THEN POPULATE ──────────────────
+    ///
+    /// FSMs reference each other. `FsmEventTarget.fsmComponent` is a direct
+    /// PlayMakerFSM reference, encoded as &lt;objectRef&gt;#&lt;fsmName&gt;#&lt;ordinal&gt; and
+    /// resolved by walking GetComponents&lt;PlayMakerFSM&gt;() on the target object. If
+    /// the FSM it names has not been attached yet, that lookup does not merely
+    /// return null - it reports a problem, and a problem tears the import down. So
+    /// a set of mutually-referencing FSMs cannot be installed one at a time in ANY
+    /// order, and even a one-way dependency forces the caller to topologically sort
+    /// documents they did not write.
+    ///
+    /// The batch importer therefore runs in two passes across the whole set:
+    ///
+    ///   PASS 1  attach a blank, correctly-NAMED component for every document
+    ///   PASS 2  populate each one
+    ///
+    /// After pass 1 every component is findable by name and ordinal, so pass 2
+    /// resolves references in any direction. Populating replaces the blank Fsm on
+    /// the component that already exists; the COMPONENT identity is what references
+    /// point at, and that never changes, which is why references taken during pass 2
+    /// stay valid.
+    ///
+    /// Ordinals are assigned by attach order, which is batch order. Two documents
+    /// naming the same FSM on the same host land as #0 and #1 in the order given -
+    /// and a `fsmComponent` ref carries the ordinal from the SOURCE game, so it only
+    /// resolves if the destination arrangement matches.
+    ///
+    /// Known limit: `copyTo` creates its objects during pass 2, so one document
+    /// referencing another's copyTo-created object is still order-dependent. No
+    /// measured content does this; it would need a third pass, which is not built
+    /// on speculation.
+    ///
     /// ── PARTIAL IMPORTS ARE WORSE THAN NONE ───────────────────────────────
     ///
-    /// A half-built FSM looks installed and misbehaves. On any failure after the
-    /// component exists, it is destroyed - the caller gets nothing and a list of
-    /// reasons, rather than something that will fail later somewhere else.
+    /// A half-built FSM looks installed and misbehaves. On any failure every
+    /// component the batch created is destroyed - the caller gets nothing and a list
+    /// of reasons, rather than something that will fail later somewhere else. A
+    /// single import is a batch of one, so it has always behaved this way.
     ///
     /// The parser is System.Text.Json rather than another hand-rolled thing: the
     /// writer was hand-rolled for output determinism, which is not a concern when
@@ -53,120 +147,218 @@ namespace BluePrinceAPI
     /// </summary>
     public static class FsmImport
     {
+        /// <summary>Import one FSM. A batch of one - same passes, same rollback.</summary>
         public static FsmImportResult FromJson(string json, GameObject host, string nameOverride = null)
         {
-            var result = new FsmImportResult();
+            var batch = FromJsonBatch(new List<FsmImportItem>
+                                          { new FsmImportItem(json, host, nameOverride) });
+            return batch.Results.Count > 0
+                ? batch.Results[0]
+                : Failed(batch.Problems.Count > 0 ? batch.Problems[0] : "batch produced no result");
+        }
 
-            if (string.IsNullOrEmpty(json)) { result.Problems.Add("json is empty"); return result; }
-            if (host == null)               { result.Problems.Add("host is null");  return result; }
-
-            JsonDocument doc;
-            try { doc = JsonDocument.Parse(json); }
-            catch (System.Exception e) { result.Problems.Add("not valid JSON: " + e.Message); return result; }
-
-            using (doc)
+        /// <summary>
+        /// Import several FSMs that may reference each other. Every component is
+        /// created blank first, then all are populated, so load order cannot null a
+        /// cross-reference. All or nothing.
+        /// </summary>
+        public static FsmBatchImportResult FromJsonBatch(IList<FsmImportItem> items)
+        {
+            var batch = new FsmBatchImportResult();
+            if (items == null || items.Count == 0)
             {
-                var root = doc.RootElement;
-                var owner = host.transform;
+                batch.Problems.Add("batch is empty");
+                return batch;
+            }
 
-                // ── 1. Fsm and every state, by name ──────────────────────────
-                var fsm = new Fsm();
-                fsm.name = nameOverride ?? Text(root, "name") ?? "FSM";
-                fsm.description = Text(root, "description");
-                fsm.globalTransitions = FsmArrays.Empty<FsmTransition>();
-                fsm.variables = new FsmVariables();
+            var docs     = new List<JsonDocument>();
+            var reserved = new List<PlayMakerFSM>();
+            var names    = new List<string>();
 
-                var stateElements = new List<JsonElement>();
-                if (root.TryGetProperty("states", out var statesEl))
-                    foreach (var s in statesEl.EnumerateArray()) stateElements.Add(s);
-
-                var states = new Il2CppInterop.Runtime.InteropTypes.Arrays
-                                 .Il2CppReferenceArray<FsmState>(stateElements.Count);
-                for (var i = 0; i < stateElements.Count; i++)
+            try
+            {
+                // ── PASS 1: a blank, named component for every document ──────
+                for (var i = 0; i < items.Count; i++)
                 {
-                    var st = new FsmState(fsm);
-                    st.Name        = Text(stateElements[i], "name");
-                    st.Description = Text(stateElements[i], "description");
-                    st.IsSequence  = Flag(stateElements[i], "isSequence");
-                    st.Transitions = FsmArrays.Empty<FsmTransition>();
-                    states[i] = st;
-                }
-                fsm.states = states;
-                fsm.StartState = Text(root, "startState");
-                result.States = states.Length;
+                    var result = new FsmImportResult();
+                    batch.Results.Add(result);
+                    docs.Add(null);
+                    reserved.Add(null);
+                    names.Add(null);
 
-                // ── 2. events, then transitions ──────────────────────────────
-                var events = new List<FsmEvent>();
-                if (root.TryGetProperty("events", out var eventsEl))
-                    foreach (var e in eventsEl.EnumerateArray())
-                    {
-                        var n = Text(e, "name");
-                        if (string.IsNullOrEmpty(n)) continue;
-                        events.Add(FsmEvent.GetFsmEvent(n) ?? new FsmEvent(n));
-                    }
-                var eventArray = new Il2CppInterop.Runtime.InteropTypes.Arrays
-                                     .Il2CppReferenceArray<FsmEvent>(events.Count);
-                for (var i = 0; i < events.Count; i++) eventArray[i] = events[i];
-                fsm.events = eventArray;
+                    var item = items[i];
+                    if (item == null)                    { result.Problems.Add("item is null");  continue; }
+                    if (string.IsNullOrEmpty(item.Json)) { result.Problems.Add("json is empty"); continue; }
+                    if (item.Host == null)               { result.Problems.Add("host is null");  continue; }
 
-                for (var i = 0; i < stateElements.Count; i++)
-                    states[i].Transitions = BuildTransitions(stateElements[i], "transitions", fsm, result);
-                fsm.globalTransitions = BuildTransitions(root, "globalTransitions", fsm, result);
+                    JsonDocument doc;
+                    try { doc = JsonDocument.Parse(item.Json); }
+                    catch (System.Exception e)
+                    { result.Problems.Add("not valid JSON: " + e.Message); continue; }
 
-                // ── 3. variables ─────────────────────────────────────────────
-                if (root.TryGetProperty("variables", out var varsEl))
-                    foreach (var v in varsEl.EnumerateArray())
-                        BuildVariable(fsm, v, owner, result);
+                    docs[i]  = doc;
+                    names[i] = item.NameOverride ?? Text(doc.RootElement, "name") ?? "FSM";
 
-                // ── 4. ATTACH. Init runs here and clears actions[]. ──────────
-                var component = host.AddComponent<PlayMakerFSM>();
-                component.Fsm = fsm;
-                result.Component = component;
-
-                // ── 5 & 6. actions, then persist ─────────────────────────────
-                for (var i = 0; i < stateElements.Count; i++)
-                {
-                    var state = fsm.States[i];
-                    if (!stateElements[i].TryGetProperty("actions", out var actionsEl)) continue;
-
-                    var built = new List<FsmStateAction>();
-                    foreach (var a in actionsEl.EnumerateArray())
-                    {
-                        var action = BuildAction(a, owner, result);
-                        if (action != null) built.Add(action);
-                    }
-
-                    var arr = new Il2CppInterop.Runtime.InteropTypes.Arrays
-                                  .Il2CppReferenceArray<FsmStateAction>(built.Count);
-                    for (var k = 0; k < built.Count; k++)
-                    {
-                        arr[k] = built[k];
-                        result.Actions++;
-                    }
-                    state.Actions = arr;
-
-                    for (var k = 0; k < built.Count; k++)
-                    {
-                        built[k].Init(state);
-                        if (built[k].Owner == null) built[k].Owner = host;
-                    }
-
-                    var commit = FsmCommit.Commit(state);
-                    if (!commit.Ok)
-                        result.Problems.Add($"state '{state.Name}': {commit.Failure}");
+                    // Attach order IS ordinal order. See the class comment.
+                    reserved[i]      = Reserve(item.Host, names[i]);
+                    result.Component = reserved[i];
                 }
 
-                // ── 7. verify, and tear down rather than ship something broken ──
-                if (result.Problems.Count > 0)
+                // ── PASS 2: populate, now that every component is findable ───
+                for (var i = 0; i < items.Count; i++)
                 {
-                    Object.DestroyImmediate(component);
-                    result.Component = null;
+                    if (reserved[i] == null) continue;
+                    Populate(docs[i].RootElement, reserved[i], items[i].Host,
+                             names[i], batch.Results[i]);
+                }
+
+                // ── all or nothing ───────────────────────────────────────────
+                var failed = 0;
+                for (var i = 0; i < batch.Results.Count; i++)
+                    if (batch.Results[i].Problems.Count > 0) failed++;
+
+                if (failed > 0)
+                {
+                    for (var i = 0; i < reserved.Count; i++)
+                    {
+                        if (reserved[i] == null) continue;
+                        Object.DestroyImmediate(reserved[i]);
+                        reserved[i] = null;
+                        batch.Results[i].Component = null;
+                    }
+
+                    batch.Problems.Add(
+                        $"{failed} of {items.Count} FSM(s) had problems; the whole batch was rolled back");
                     Plugin.Logger?.LogError(
-                        $"FsmImport: refused to install '{fsm.name}' - {result.Problems.Count} problem(s). " +
-                        "A half-built FSM looks installed and misbehaves, so nothing was left behind.");
+                        "FsmImport: " + batch.Problems[batch.Problems.Count - 1] +
+                        ". A half-built set looks installed and misbehaves, so nothing was left behind.");
+                }
+            }
+            finally
+            {
+                for (var i = 0; i < docs.Count; i++) docs[i]?.Dispose();
+            }
+
+            return batch;
+        }
+
+        private static FsmImportResult Failed(string problem)
+        {
+            var r = new FsmImportResult();
+            r.Problems.Add(problem);
+            return r;
+        }
+
+        /// <summary>
+        /// Pass 1: attach a component carrying nothing but its name.
+        ///
+        /// The empty arrays are not decoration. Fsm.Init runs on assignment and walks
+        /// these collections; a null where it expects an array is the documented way
+        /// to NRE a fresh PlayMakerFSM.
+        /// </summary>
+        private static PlayMakerFSM Reserve(GameObject host, string name)
+        {
+            var fsm = new Fsm();
+            fsm.name              = name;
+            fsm.states            = FsmArrays.Empty<FsmState>();
+            fsm.events            = FsmArrays.Empty<FsmEvent>();
+            fsm.globalTransitions = FsmArrays.Empty<FsmTransition>();
+            fsm.variables         = new FsmVariables();
+
+            var component = host.AddComponent<PlayMakerFSM>();
+            component.Fsm = fsm;
+            return component;
+        }
+
+        /// <summary>Pass 2: build the real Fsm and put it on the reserved component.</summary>
+        private static void Populate(JsonElement root, PlayMakerFSM component, GameObject host,
+                                     string name, FsmImportResult result)
+        {
+            var owner = host.transform;
+
+            // ── 1. Fsm and every state, by name ──────────────────────────
+            var fsm = new Fsm();
+            fsm.name = name;
+            fsm.description = Text(root, "description");
+            fsm.globalTransitions = FsmArrays.Empty<FsmTransition>();
+            fsm.variables = new FsmVariables();
+
+            var stateElements = new List<JsonElement>();
+            if (root.TryGetProperty("states", out var statesEl))
+                foreach (var s in statesEl.EnumerateArray()) stateElements.Add(s);
+
+            var states = new Il2CppInterop.Runtime.InteropTypes.Arrays
+                             .Il2CppReferenceArray<FsmState>(stateElements.Count);
+            for (var i = 0; i < stateElements.Count; i++)
+            {
+                var st = new FsmState(fsm);
+                st.Name        = Text(stateElements[i], "name");
+                st.Description = Text(stateElements[i], "description");
+                st.IsSequence  = Flag(stateElements[i], "isSequence");
+                st.Transitions = FsmArrays.Empty<FsmTransition>();
+                states[i] = st;
+            }
+            fsm.states = states;
+            fsm.StartState = Text(root, "startState");
+            result.States = states.Length;
+
+            // ── 2. events, then transitions ──────────────────────────────
+            var events = new List<FsmEvent>();
+            if (root.TryGetProperty("events", out var eventsEl))
+                foreach (var e in eventsEl.EnumerateArray())
+                {
+                    var n = Text(e, "name");
+                    if (string.IsNullOrEmpty(n)) continue;
+                    events.Add(FsmEvent.GetFsmEvent(n) ?? new FsmEvent(n));
+                }
+            var eventArray = new Il2CppInterop.Runtime.InteropTypes.Arrays
+                                 .Il2CppReferenceArray<FsmEvent>(events.Count);
+            for (var i = 0; i < events.Count; i++) eventArray[i] = events[i];
+            fsm.events = eventArray;
+
+            for (var i = 0; i < stateElements.Count; i++)
+                states[i].Transitions = BuildTransitions(stateElements[i], "transitions", fsm, result);
+            fsm.globalTransitions = BuildTransitions(root, "globalTransitions", fsm, result);
+
+            // ── 3. variables ─────────────────────────────────────────────
+            if (root.TryGetProperty("variables", out var varsEl))
+                foreach (var v in varsEl.EnumerateArray())
+                    BuildVariable(fsm, v, owner, result);
+
+            // ── 4. ASSIGN. Init runs here and clears actions[]. ──────────
+            component.Fsm = fsm;
+
+            // ── 5 & 6. actions, then persist ─────────────────────────────
+            for (var i = 0; i < stateElements.Count; i++)
+            {
+                var state = fsm.States[i];
+                if (!stateElements[i].TryGetProperty("actions", out var actionsEl)) continue;
+
+                var built = new List<FsmStateAction>();
+                foreach (var a in actionsEl.EnumerateArray())
+                {
+                    var action = BuildAction(a, owner, result);
+                    if (action != null) built.Add(action);
                 }
 
-                return result;
+                var arr = new Il2CppInterop.Runtime.InteropTypes.Arrays
+                              .Il2CppReferenceArray<FsmStateAction>(built.Count);
+                for (var k = 0; k < built.Count; k++)
+                {
+                    arr[k] = built[k];
+                    result.Actions++;
+                }
+                state.Actions = arr;
+
+                for (var k = 0; k < built.Count; k++)
+                {
+                    built[k].Init(state);
+                    if (built[k].Owner == null) built[k].Owner = host;
+                }
+
+                var commit = FsmCommit.Commit(state);
+                if (!commit.Ok)
+                    result.Problems.Add($"state '{state.Name}': {commit.Failure}");
             }
         }
 
@@ -336,6 +528,31 @@ namespace BluePrinceAPI
             // holds - one parameter in five is bound, so getting this wrong would
             // freeze a fifth of the machine.
             var boundTo = Text(spec, "var");
+
+            // ── the exporter can say "the WRAPPER ITSELF was null" ────────────
+            //
+            // Censused across 1049733 wrapper params in 12047 live FSMs: that happens
+            // 100222 times and EVERY ONE is an FsmEvent. Zero value wrappers are null
+            // in stock content. FsmEvent has no case below, so it falls through to
+            // default, returns null, and the field is left null - which is why a null
+            // event round-trips byte-identically (measured on Nook's rig: 39 null
+            // events, 79130 bytes both ways).
+            //
+            // A null VALUE wrapper therefore only ever arrives from a hand-authored
+            // document, where it is very likely a mistake - PlayMaker reads .Value in
+            // OnEnter, so a null FsmFloat is an NRE waiting for the state to run. A
+            // real wrapper is built instead. That is a repair, not a faithful
+            // reproduction, so it costs a lossless round trip and is RECORDED.
+            if (kind != FsmParamKind.FsmEvent && boundTo == null
+                && spec.ValueKind == JsonValueKind.Object
+                && spec.TryGetProperty("value", out var explicitValue)
+                && explicitValue.ValueKind == JsonValueKind.Null)
+            {
+                result.Notes.Add(
+                    $"{label}: 'value' was null, so a default {kind} was built instead. " +
+                    "A null wrapper NREs when the state runs; the round trip is not " +
+                    "byte-identical for this parameter.");
+            }
 
             switch (kind)
             {
