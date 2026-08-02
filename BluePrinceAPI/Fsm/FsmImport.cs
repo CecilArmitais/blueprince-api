@@ -242,6 +242,27 @@ namespace BluePrinceAPI
             return batch;
         }
 
+        /// <summary>
+        /// `"absent": true` - the wrapper OBJECT was missing in the source, as opposed
+        /// to a wrapper holding null. Only `true` counts; `"absent": false` is the same
+        /// as not saying it.
+        /// </summary>
+        private static bool IsAbsent(JsonElement spec)
+            => spec.ValueKind == JsonValueKind.Object
+               && spec.TryGetProperty("absent", out var flag)
+               && flag.ValueKind == JsonValueKind.True;
+
+        /// <summary>
+        /// Can this kind's `.Value` legitimately be null, making `"value": null`
+        /// meaningful rather than a mis-encoded absence?
+        ///
+        /// Only where Value is a reference. Object-valued wrappers (FsmGameObject,
+        /// FsmObject, FsmMaterial, FsmTexture) are excluded because they do not encode
+        /// through `value` at all - they use `ref`, where null is already expressible.
+        /// </summary>
+        private static bool CanHoldNullValue(FsmParamKind kind)
+            => kind == FsmParamKind.FsmString;
+
         private static FsmImportResult Failed(string problem)
         {
             var r = new FsmImportResult();
@@ -476,6 +497,59 @@ namespace BluePrinceAPI
         {
             var label = $"{typeName}.{field.Name}";
 
+            // ── "absent": the SOURCE HAD NO WRAPPER. Reproduce the absence. ───
+            //
+            // Not "an unset value" - the absence of the value holder itself. Building
+            // a default in its place would stop import being the inverse of export.
+            //
+            // An earlier version substituted a default here, on the grounds that a null
+            // wrapper NREs when PlayMaker reads .Value in OnEnter. That was wrong twice
+            // over: it made the round trip lossy in exactly the format people author by
+            // hand, and it was inconsistent - FsmEvent nulls were preserved while value
+            // nulls were repaired, for no reason a caller could predict. A crash in the
+            // SOURCE is the source's defect to see and fix. Diagnose, do not mutate.
+            //
+            // Checked before the array branch: a null array FIELD is absent too, and
+            // has no "items" to complain about.
+            if (IsAbsent(spec))
+            {
+                if (!FsmReflect.TryWriteRaw(action, field, null, out var absentFailure))
+                {
+                    result.Problems.Add($"{label}: {absentFailure}");
+                    return;
+                }
+
+                // A null FsmEvent is ordinary - an unset optional event, 100222 of them
+                // in this game. A null VALUE wrapper is not: zero occur in shipped
+                // content, and PlayMaker reads .Value in OnEnter, so it is almost
+                // certainly an authoring mistake. Reported, not corrected.
+                if (field.Kind != FsmParamKind.FsmEvent)
+                    result.Notes.Add(
+                        $"{label}: the source had no {field.Kind} here, so none was built. " +
+                        "PlayMaker reads .Value in OnEnter - if this state runs, it will " +
+                        "throw. Set a value in the source rather than relying on import.");
+                return;
+            }
+
+            // ── "value": null means the wrapper EXISTS and holds null ────────
+            //
+            // Legal only where Value is a reference. For a float, an int or a bool it
+            // is not expressible, so it is refused rather than read as 0/false - which
+            // is what the old code silently did. The message names the right key,
+            // because "your document is wrong" is only useful with "here is the form
+            // you wanted".
+            if (spec.ValueKind == JsonValueKind.Object
+                && spec.TryGetProperty("value", out var explicitValue)
+                && explicitValue.ValueKind == JsonValueKind.Null
+                && Text(spec, "var") == null
+                && !CanHoldNullValue(field.Kind))
+            {
+                result.Problems.Add(
+                    $"{label}: 'value' is null, but {field.Kind}.Value cannot be null. " +
+                    "Use \"absent\": true if the wrapper itself is missing.");
+                return;
+            }
+
             // ── arrays ────────────────────────────────────────────────────────
             // Element type comes from the FIELD, not from the JSON: an
             // Il2CppReferenceArray is strongly typed, and building FsmFloat[] as
@@ -512,6 +586,7 @@ namespace BluePrinceAPI
                 return;
             }
 
+
             var value = BuildValue(field.Kind, spec, owner, label, result);
             if (value == null) return;
 
@@ -529,30 +604,11 @@ namespace BluePrinceAPI
             // freeze a fifth of the machine.
             var boundTo = Text(spec, "var");
 
-            // ── the exporter can say "the WRAPPER ITSELF was null" ────────────
-            //
-            // Censused across 1049733 wrapper params in 12047 live FSMs: that happens
-            // 100222 times and EVERY ONE is an FsmEvent. Zero value wrappers are null
-            // in stock content. FsmEvent has no case below, so it falls through to
-            // default, returns null, and the field is left null - which is why a null
-            // event round-trips byte-identically (measured on Nook's rig: 39 null
-            // events, 79130 bytes both ways).
-            //
-            // A null VALUE wrapper therefore only ever arrives from a hand-authored
-            // document, where it is very likely a mistake - PlayMaker reads .Value in
-            // OnEnter, so a null FsmFloat is an NRE waiting for the state to run. A
-            // real wrapper is built instead. That is a repair, not a faithful
-            // reproduction, so it costs a lossless round trip and is RECORDED.
-            if (kind != FsmParamKind.FsmEvent && boundTo == null
-                && spec.ValueKind == JsonValueKind.Object
-                && spec.TryGetProperty("value", out var explicitValue)
-                && explicitValue.ValueKind == JsonValueKind.Null)
-            {
-                result.Notes.Add(
-                    $"{label}: 'value' was null, so a default {kind} was built instead. " +
-                    "A null wrapper NREs when the state runs; the round trip is not " +
-                    "byte-identical for this parameter.");
-            }
+            // An absent wrapper as an ARRAY ELEMENT. The non-array case is intercepted
+            // by ApplyParam before it gets here; this is the same idea one level down,
+            // where returning null leaves the slot null rather than filling it with a
+            // default nobody asked for.
+            if (IsAbsent(spec)) return null;
 
             switch (kind)
             {

@@ -27,7 +27,7 @@ and `bridge/NOTES.md` #102.
 
 **Acceptance criterion met against real game content**, not a subject built to suit
 the encoder: Nook's 26-state `Go Items Random` rig round-trips **byte-identically** —
-79130 bytes both ways, 0 problems, 81 actions, 394 parameters. Regression suite is 37
+79170 bytes both ways, 0 problems, 81 actions, 394 parameters. Regression suite is 37
 checks across phases 0–4 plus `copyTo`, all green, with a second byte-identical round
 trip on a controlled subject.
 
@@ -81,6 +81,39 @@ content does this, and it is not built on speculation).
 > The feature is justified by the authoring case, and its test subject has to be
 > constructed. That is fine; what is not fine is then asking a constructed subject a
 > round-trip question. Byte-identity is asserted on **Nook's real rig only**.
+
+### The wrapper encoding: `absent` vs a null value
+
+A parameter has three states, not two, and the format now says which:
+
+```json
+{ "kind": "FsmFloat",  "absent": true }   // no wrapper object at all
+{ "kind": "FsmString", "value": null  }   // wrapper exists, holds null
+{ "kind": "FsmFloat",  "value": 7.25  }   // wrapper exists, holds a value
+```
+
+The first two were both written as `"value": null` until 2026-08-02, because the JSON
+writer emits bare `null` for a null string. `FsmFloat`/`FsmInt`/`FsmBool` never
+collide — a live wrapper always writes a number or a bool — but **`FsmString` does**,
+and a format that cannot express a difference cannot round-trip it however careful the
+reader is. Fixing the reader alone would not have been enough.
+
+The importer reproduces both exactly, and **refuses** `"value": null` on a kind whose
+`Value` cannot be null, naming `absent` as the form the author wanted.
+
+> An earlier version of the importer *substituted a default* for a missing value
+> wrapper, on the grounds that a null wrapper NREs when PlayMaker reads `.Value` in
+> `OnEnter`. That was wrong: it made the round trip lossy in exactly the format people
+> author by hand, and it was inconsistent, preserving `FsmEvent` nulls while repairing
+> value nulls. A crash in the source is the source's defect to see. **Diagnose, do not
+> mutate** — the note now says the state will throw, instead of quietly making it not.
+
+Neither state occurs in this game — of 175083 live `FsmString`s none holds null, and no
+value wrapper is missing — so the encoding is precision bought ahead of need, on the
+principle that a format is the wrong place to be approximately right.
+
+**Nook's round-trip baseline is now 79170 bytes**, up from 79130: its 40 absent
+markers each cost one byte more than the old form.
 
 ### Known gaps, both small and both loud
 

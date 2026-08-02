@@ -174,7 +174,14 @@ namespace BluePrinceAPI
             j.Str("kind", p.Kind.ToString());
             if (p.IsArray) j.Bool("array", true);
 
-            if (raw == null) { j.Null("value"); j.EndObj(); return; }
+            // ABSENT means the wrapper OBJECT is missing, which is a different thing
+            // from a wrapper holding null. A distinct key rather than "value": null,
+            // because for FsmString those two states would otherwise be written
+            // identically - Json.Str emits bare null for a null string. Neither state
+            // occurs for strings in this game today, but a format that cannot express
+            // a distinction cannot round-trip it either, and the exporter is the wrong
+            // place to be approximately right.
+            if (raw == null) { j.Bool("absent", true); j.EndObj(); return; }
 
             if (p.IsArray)
             {
@@ -204,7 +211,7 @@ namespace BluePrinceAPI
         private static void WriteWrapperBody(Json j, Il2CppSystem.Object value,
                                              FsmParamKind kind, Transform owner)
         {
-            if (value == null) { j.Null("value"); return; }
+            if (value == null) { j.Bool("absent", true); return; }
 
             // A bound NamedVariable is a REFERENCE. Emitting its current value here
             // is the single most damaging thing this exporter could do, so the check
