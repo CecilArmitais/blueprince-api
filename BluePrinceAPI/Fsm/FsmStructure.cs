@@ -104,8 +104,31 @@ namespace BluePrinceAPI
         /// and then vanishes with no error.
         /// </summary>
         public static FsmEditResult AddAction(FsmState state, FsmStateAction action, int index = -1)
+            => AddAction(state, action, out _, index);
+
+        /// <summary>
+        /// Insert an action and hand back the one that is actually INSTALLED.
+        ///
+        /// The action you pass in is not the action that ends up in the state. Commit
+        /// reloads, PlayMaker rebuilds from the blob, and the object you constructed is
+        /// left orphaned - writes to it succeed and are then serialized over, which is
+        /// why the edit methods refuse a stale reference outright.
+        ///
+        /// So the caller needs the replacement, and asking them to re-fetch
+        /// `state.Actions[i]` is a step they can forget. This returns it.
+        ///
+        ///     FsmStateAction live;
+        ///     FsmStructure.AddAction(state, new SendEvent(), out live);
+        ///     FsmEdit.ReplaceParam(live, "delay", wrapper);   // works
+        ///
+        /// <paramref name="installed"/> is null if the add failed, so it is safe to
+        /// check the result first and the reference second.
+        /// </summary>
+        public static FsmEditResult AddAction(FsmState state, FsmStateAction action,
+                                              out FsmStateAction installed, int index = -1)
         {
             const string what = "AddAction";
+            installed = null;
             if (state == null || action == null) return FsmEditResult.Fail(what, "state or action is null");
 
             var before = state.Actions?.Length ?? 0;
@@ -123,6 +146,13 @@ namespace BluePrinceAPI
 
             var commit = FsmCommit.Commit(state);
             if (!commit.Ok) return FsmEditResult.Fail(what, $"inserted but not persisted: {commit.Failure}");
+
+            // The replacement sits where the original was inserted. Read it back rather
+            // than assuming: if the reload ever changed the ordering, handing out the
+            // wrong action would be worse than handing out none.
+            var live = state.Actions;
+            if (live != null && at >= 0 && at < live.Length) installed = live[at];
+
             return FsmEditResult.Done(what, before.ToString(), state.Actions.Length.ToString());
         }
 
@@ -142,8 +172,24 @@ namespace BluePrinceAPI
         }
 
         public static FsmEditResult ReplaceAction(FsmState state, int index, FsmStateAction action)
+            => ReplaceAction(state, index, action, out _);
+
+        /// <summary>
+        /// Swap an action and hand back the one that is actually INSTALLED.
+        ///
+        /// Same reason as <see cref="AddAction(FsmState, FsmStateAction, out FsmStateAction, int)"/>:
+        /// commit reloads, so the object passed in is orphaned and the state holds a
+        /// rebuilt replacement. Without this the caller has to know to re-fetch
+        /// <c>state.Actions[index]</c>, and forgetting is silent until an edit through
+        /// the stale reference gets refused.
+        ///
+        /// <paramref name="installed"/> is null if the replace failed.
+        /// </summary>
+        public static FsmEditResult ReplaceAction(FsmState state, int index, FsmStateAction action,
+                                                  out FsmStateAction installed)
         {
             const string what = "ReplaceAction";
+            installed = null;
             if (state == null || action == null) return FsmEditResult.Fail(what, "state or action is null");
 
             var swapped = FsmArrays.Replace(state.Actions, index, action);
@@ -160,6 +206,11 @@ namespace BluePrinceAPI
 
             var commit = FsmCommit.Commit(state);
             if (!commit.Ok) return FsmEditResult.Fail(what, $"replaced but not persisted: {commit.Failure}");
+
+            // Read the replacement back rather than assuming it landed where it was put.
+            var live = state.Actions;
+            if (live != null && index >= 0 && index < live.Length) installed = live[index];
+
             return FsmEditResult.Done(what, before, action.GetIl2CppType().Name);
         }
 

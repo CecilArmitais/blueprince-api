@@ -162,6 +162,19 @@ Nothing in the game holds action references across FSMs - **0** of 1345786 actio
 fields, against 1245564 non-null - so this is a constraint on *our* callers, not a
 compatibility risk.
 
+`AddAction` and `ReplaceAction` therefore hand the replacement back:
+
+```csharp
+FsmStateAction live;
+FsmStructure.AddAction(state, new SendEvent(), out live);
+FsmEdit.ReplaceParam(live, "delay", wrapper);   // no re-fetch
+```
+
+Both read it out of the live array rather than assuming it landed where it was put - if
+a reload ever reordered anything, the caller gets null instead of the wrong action - and
+both leave it null on failure. The old signatures delegate to the new ones, so existing
+callers are untouched.
+
 #### Consequence: our tooling can no longer emit a null value wrapper
 
 The loader materialises absent value wrappers, so an API-built FSM has one before it can
