@@ -407,6 +407,50 @@ What remains is authoring, not investigation: a minimal root relay
 (`State 1 --Begin--> State 2 [SendEvent Begin -> _Pickup Items]`) plus the rig,
 installed together with `FromJsonBatch`.
 
+### Collapse the room hierarchy - stop wrapping, stop assembling
+
+`CreatePrefab` builds an empty root and instantiates the authored prefab INTO it as a
+child, renamed "Shell". Everything about that is vestigial.
+
+**Measured 2026-08-02: nothing in the game reads `_GAMEPLAY` or `_DOORS` as a path.**
+Scanned 254085 actions and 146064 non-empty string parameters; all 191 hits are the
+same thing - a `Door Code` FSM calling `GetChild("DeadEndFinder")` on ITS OWN object, a
+local relative lookup. The rest are tags and variable names. `CreatePrefab`'s comment
+claiming the level is load-bearing was reasoning from resemblance to stock rooms, not
+from a measurement.
+
+> Caveat: PlayMaker data only. Compiled C# could still do a `transform.Find` and that is
+> unverified. Every door lookup measured is relative and local, so the risk reads low,
+> but this is an absence-of-evidence result on that half.
+
+Only two things genuinely cannot ship in a bundle:
+
+- the **`Room`** component, a game type absent from an authoring project
+- **doors**, built from the game's own `FsmTemplate` assets, plus their
+  `DeadEndFinder` children
+
+The wrapper root, `_GAMEPLAY`, and the dead-end markers are ordinary GameObjects an
+author could make in Unity. They exist because the API predates prefab shells: it used
+to synthesise rooms entirely from JSON - the floor was removed only recently as "the
+last piece of geometry the API synthesised". The assembly is scaffolding for a room
+that no longer arrives empty.
+
+**The shape to move to:** instantiate the authored prefab AS the room root, then add
+only what cannot ship. That gives the stock shape - one root carrying `Room` and the
+room's own FSM, content in named children - and dissolves several problems rather than
+working around them:
+
+- `Begin` lands on the same object the author's FSM is on, so no relay is needed and
+  `example_room`'s hand-authored one can go
+- one root, one coordinate system: the `""` / `"."` target split collapses to a single
+  meaning, and no manifest an author already wrote has to change
+- components on the authored root survive, because that object BECOMES the room root
+  rather than being wrapped or unpacked
+
+Not urgent, and deliberately not bundled with the item work: it changes `CreatePrefab`
+for every room, so it needs the full regression re-run - `example_room`, `zelda_cave`
+and `scratch_room` all end up one level shallower.
+
 ### STRETCH: show real items at their markers, in the Editor
 
 An item marker is an empty transform named `<ITEM NAME> SPWN`. Get the name wrong and

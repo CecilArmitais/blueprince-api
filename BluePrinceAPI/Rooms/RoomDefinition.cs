@@ -332,6 +332,77 @@ namespace BluePrinceAPI
         /// than by the room being entered.
         /// </summary>
         public List<DoorDefinition> Doors { get; set; } = new List<DoorDefinition>();
+
+        /// <summary>
+        /// PlayMaker FSMs to install on the built room, each a TextAsset in the
+        /// same bundle holding a document this API's own exporter produced.
+        ///
+        /// Neither this nor <see cref="ArrayLists"/> assumes anything about the
+        /// other. A proxy can serve several FSMs, an FSM can address proxies it
+        /// does not own — Blue Prince's own item rig reads inventory lists that
+        /// live on a global object — and either can appear alone. The TARGET is
+        /// what places them; nothing here is paired.
+        /// </summary>
+        public List<FsmDefinition> Fsms { get; set; } = new List<FsmDefinition>();
+
+        /// <summary>
+        /// PlayMaker ArrayList proxies to build on the room.
+        ///
+        /// These CANNOT ship in the bundle. `PlayMakerArrayListProxy` is a game
+        /// type absent from an authoring project, and a GameObject list points at
+        /// objects that do not exist until the game runs. So the document names
+        /// its contents and this API resolves them live.
+        /// </summary>
+        public List<ArrayListDefinition> ArrayLists { get; set; } = new List<ArrayListDefinition>();
+    }
+
+    /// <summary>
+    /// One FSM document and where it goes.
+    ///
+    /// The document says what the FSM IS; this says where it BELONGS. Keeping
+    /// them apart is deliberate: the FSM format is a faithful serialisation that
+    /// round-trips byte-identically, and a target baked into it would be
+    /// deployment data riding inside a data format, binding every document to one
+    /// room's hierarchy.
+    /// </summary>
+    public sealed class FsmDefinition
+    {
+        /// <summary>Name of the TextAsset in this room's bundle.</summary>
+        public string Document { get; set; }
+
+        /// <summary>
+        /// Path from the ROOM ROOT to the object that should carry the FSM.
+        /// Empty or "." means the root itself.
+        ///
+        /// Relative, not absolute, so it survives the room being renamed and does
+        /// not depend on what the builder happens to call the prefab.
+        ///
+        /// ORDER IS SIGNIFICANT when two FSMs share a target: a `fsmComponent`
+        /// reference encodes `#name#ordinal`, and the ordinal comes from attach
+        /// order. Two same-named FSMs on one object resolve by the order they
+        /// appear here.
+        /// </summary>
+        public string Target { get; set; }
+    }
+
+    /// <summary>
+    /// One ArrayList proxy and where it goes.
+    /// </summary>
+    public sealed class ArrayListDefinition
+    {
+        /// <summary>Name of the TextAsset in this room's bundle.</summary>
+        public string Document { get; set; }
+
+        /// <summary>
+        /// Path from the ROOM ROOT to the object that should carry the proxy.
+        /// Empty or "." means the root itself.
+        ///
+        /// A proxy is addressed by its `referenceName` and the object it sits on,
+        /// so an FSM using `UseOwner` needs its proxy on the SAME object. Order
+        /// among proxies does not matter — unlike FSMs, they are found by name
+        /// rather than by position.
+        /// </summary>
+        public string Target { get; set; }
     }
 
     /// <summary>

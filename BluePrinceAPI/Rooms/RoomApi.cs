@@ -176,6 +176,26 @@ namespace BluePrinceAPI
             }
 
             var prefab = RoomBuilder.CreatePrefab(definition);
+
+            // FSMs and ArrayList proxies, once, on the prefab the clones come from.
+            //
+            // Here rather than in CreatePrefab because failure has to reach THIS
+            // method: a room whose rig did not install must not register at all. A
+            // half-wired room looks drafted and healthy and yields nothing, which is
+            // the most expensive failure in this domain and the one hardest to
+            // attribute later.
+            //
+            // The prefab is inactive at this point, which is the documented safe
+            // condition for authoring an FSM - nothing on it can start mid-build.
+            if (!RoomFsmInstaller.Install(prefab, definition))
+            {
+                log?.LogError(
+                    $"RoomApi.Add: refusing to register '{definition.Id}' - its FSM or ArrayList " +
+                    "documents did not install. See the errors above.");
+                if (prefab != null) UnityEngine.Object.DestroyImmediate(prefab);
+                return null;
+            }
+
             var handle = new RoomHandle(definition, prefab) { IsActive = activate };
             _rooms.Add(handle);
 
