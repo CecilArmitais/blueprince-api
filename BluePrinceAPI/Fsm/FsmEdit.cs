@@ -199,6 +199,36 @@ namespace BluePrinceAPI
             return FsmEditResult.Done(what, before.ToString(), value.ToString());
         }
 
+        /// <summary>
+        /// Is this action still the one installed in its state?
+        ///
+        /// Every commit reloads, and a reload REPLACES the action objects. So a
+        /// reference taken before a commit is an orphan afterwards: writing to it
+        /// succeeds, the object dutifully holds the new value, and the following
+        /// SaveActions serializes the live array that no longer contains it. Measured:
+        /// ReplaceParam through such a reference reported Ok=True while the state kept
+        /// its old value, before and after reload.
+        ///
+        /// A silent lost edit is the worst outcome this API can produce, so the edit
+        /// methods refuse rather than write into an orphan. Callers re-fetch from
+        /// state.Actions, which is cheap and unambiguous.
+        /// </summary>
+        private static bool IsInstalled(FsmStateAction action)
+        {
+            var state = action == null ? null : action.State;
+            var actions = state == null ? null : state.Actions;
+            if (actions == null) return false;
+            for (var i = 0; i < actions.Length; i++)
+                if (actions[i] != null && actions[i].Pointer == action.Pointer) return true;
+            return false;
+        }
+
+        private static FsmEditResult StaleAction(string what)
+            => FsmEditResult.Fail(what,
+                "this action is not installed in its state - a commit reload replaced it. " +
+                "Every action edit ends in a reload, so a reference taken before one is " +
+                "stale. Re-fetch from state.Actions and re-apply.");
+
         // ── action-level ─────────────────────────────────────────────────────
 
         /// <summary>
@@ -211,6 +241,7 @@ namespace BluePrinceAPI
         {
             const string what = "SetActionEnabled";
             if (action == null) return FsmEditResult.Fail(what, "action is null");
+            if (!IsInstalled(action)) return StaleAction(what);
 
             var before = action.Enabled;
             action.Enabled = value;
@@ -235,6 +266,7 @@ namespace BluePrinceAPI
         {
             const string what = "ReplaceParam";
             if (action == null) return FsmEditResult.Fail(what, "action is null");
+            if (!IsInstalled(action)) return StaleAction(what);
             if (!FsmReflect.TryFindField(action, fieldName, out var param))
                 return FsmEditResult.Fail(what, $"no field '{fieldName}' on {action.GetIl2CppType().Name}");
 
@@ -263,6 +295,7 @@ namespace BluePrinceAPI
         {
             const string what = "BindParamToVariable";
             if (fsm == null || action == null) return FsmEditResult.Fail(what, "fsm or action is null");
+            if (!IsInstalled(action)) return StaleAction(what);
             if (!FsmReflect.TryFindField(action, fieldName, out var param))
                 return FsmEditResult.Fail(what, $"no field '{fieldName}'");
             if (!param.IsWrapper)

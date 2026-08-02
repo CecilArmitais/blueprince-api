@@ -115,6 +115,54 @@ principle that a format is the wrong place to be approximately right.
 **Nook's round-trip baseline is now 79170 bytes**, up from 79130: its 40 absent
 markers each cost one byte more than the old form.
 
+### Every action edit ends in SAVE then RELOAD
+
+`FsmCommit.Commit(state)` is `SaveActions` -> verify -> `LoadActions` -> rewire, and
+every path that touches actions goes through it: `AddAction`, `RemoveAction`,
+`ReplaceAction`, the three parameter edits in `FsmEdit`, `FsmCopy`, `Clone`, and each
+state in the importer.
+
+**Why reload, and not just save.** A hand-built action is not equivalent to a loaded
+one. A bound parameter built by hand - `new FsmInt("Count")` - carries the right *name*
+and points at nothing, so the action reads and writes a private box while the variable
+it names never moves. Measured: the action's wrapper read `1` while the variable it was
+nominally bound to read `0`. Roughly one parameter in five is bound, so an FSM built
+this way was largely inert.
+
+**A byte-identical round trip cannot see that.** Serialization was correct the whole
+time - the document said `"var": "Count"` and read back the same - and only the live
+linkage was wrong. Every test written before this compared documents, never behaviour.
+
+> **A round-trip test proves the format, not the machine.** Anything that only ever
+> compares documents cannot tell a working FSM from a beautifully serialized dead one.
+
+Reloading through PlayMaker's own loader resolves the bindings, and doing it at the
+commit choke point means no caller can forget. Verified end to end rather than by
+pointer equality: after a commit, firing a real event moves the **FSM variable**.
+
+#### Consequence: an action reference is single-use
+
+Reload replaces the action objects, so a reference taken before a commit is an orphan
+afterwards. Left unguarded this was the worst failure this API can produce - a stale
+`ReplaceParam` reported **`Ok=True`** while the state kept its old value. The three
+action-level edits now check the action is still installed and **refuse**, naming the
+fix: re-fetch from `state.Actions`.
+
+Nothing in the game holds action references across FSMs - **0** of 1345786 action
+fields, against 1245564 non-null - so this is a constraint on *our* callers, not a
+compatibility risk.
+
+#### Consequence: our tooling can no longer emit a null value wrapper
+
+The loader materialises absent value wrappers, so an API-built FSM has one before it can
+ever be exported. Absent **events** are untouched and still round-trip, which is what
+real content depends on - Nook's 40 of them re-export byte-identically at 79170. A
+`"value": null` string also survives intact, so the `absent` encoding still earns its
+place: it is the only way to tell those two apart.
+
+An authored document saying `"absent": true` on a value wrapper imports, gets a default,
+and says so in a note.
+
 ### Known gaps, both small and both loud
 
 - `FsmObject` / `FsmMaterial` / `FsmTexture` **rebuild** on import. Each needs its own

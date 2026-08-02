@@ -372,9 +372,16 @@ A `BpItem` marker therefore maps cleanly onto a `<ITEM> SPWN` transform plus a
 `PmtSpawn` in generated FSM JSON, with no `copyTo` needed — the item is bound to the
 pool, never copied, and the marker is the author's own object.
 
-**One question is still open and is the actual blocker: who sends `Begin`?** A stock
-room's root FSM relays it; an API-built room has no root FSM, so the rig would sit on
-its first state forever. Resolving that is game-integration work, not FSM work.
+**That last question is now answered, and it is not a blocker.**
+`__SYSTEM/THE DRAFT/PLAN MANAGEMENT`, state `Map Update Code`, sends `Begin` to the
+GameObject in its `CurrentRoomPrefab` variable - *the room it just placed*. Not a
+registry, not a name match. So a custom room receives `Begin` automatically; it simply
+needs an FSM to catch it. The observed failure was that an API room ships with **zero**
+FSMs.
+
+What remains is authoring, not investigation: a minimal root relay
+(`State 1 --Begin--> State 2 [SendEvent Begin -> _Pickup Items]`) plus the rig,
+installed together with `FromJsonBatch`.
 
 ### Window support — research first
 

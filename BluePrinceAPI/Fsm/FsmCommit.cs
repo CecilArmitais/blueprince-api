@@ -102,6 +102,42 @@ namespace BluePrinceAPI
                         $"action[{i}] serialized as '{actual}' but is '{expected}'");
             }
 
+            // ── RELOAD. Every action edit ends with PlayMaker rebuilding it. ──
+            //
+            // Hand-built actions are not equivalent to loaded ones, and the difference
+            // is invisible until something runs. A BOUND parameter built by hand -
+            // `new FsmInt("Count")` - carries the right NAME and points at nothing, so
+            // the action reads and writes a private box while the variable it names
+            // never moves. Measured: the action's wrapper read 1 while the variable it
+            // was nominally bound to read 0. About one parameter in five is bound.
+            //
+            // `LoadActions()` rebuilds from the blob just written, and PlayMaker's own
+            // loader resolves those bindings. Doing it HERE, at the commit choke point,
+            // means no caller can forget: every path that edits actions - import, add,
+            // remove, replace - already ends in a commit.
+            //
+            // Reload comes AFTER verification, not before, because verification compares
+            // the serialized blob to the live array and reloading replaces that array.
+            //
+            // This is also why null VALUE wrappers are not preserved: the loader builds
+            // a default where a hand-built action had none. That is PlayMaker's
+            // behaviour, and matching it is the point - a committed FSM should be the
+            // one the engine would have produced, not a hand-built approximation that
+            // diverges the moment anything reloads it.
+            state.LoadActions();
+
+            // LoadActions leaves Owner/Fsm/State null - the documented artifact of
+            // rebuilding outside InitStates - so rewiring is mandatory, not tidying.
+            var reloaded = state.Actions;
+            var owner    = state.Fsm == null ? null : state.Fsm.GameObject;
+            for (var i = 0; reloaded != null && i < reloaded.Length; i++)
+            {
+                var action = reloaded[i];
+                if (action == null) continue;
+                action.Init(state);
+                if (action.Owner == null && owner != null) action.Owner = owner;
+            }
+
             return new FsmCommitResult(name, live, serialized, null);
         }
 

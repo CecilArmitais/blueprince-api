@@ -381,6 +381,10 @@ namespace BluePrinceAPI
                 if (!commit.Ok)
                     result.Problems.Add($"state '{state.Name}': {commit.Failure}");
             }
+
+            // No relink pass here: FsmCommit.Commit reloads every state it commits,
+            // so the actions installed above are already the ones PlayMaker would
+            // build, with bindings resolved and wiring set.
         }
 
         // ── transitions ──────────────────────────────────────────────────────
@@ -520,14 +524,15 @@ namespace BluePrinceAPI
                 }
 
                 // A null FsmEvent is ordinary - an unset optional event, 100222 of them
-                // in this game. A null VALUE wrapper is not: zero occur in shipped
-                // content, and PlayMaker reads .Value in OnEnter, so it is almost
-                // certainly an authoring mistake. Reported, not corrected.
+                // in this game - and PlayMaker's loader leaves those alone, so they
+                // round-trip. A null VALUE wrapper does not survive: the commit reload
+                // builds a default in its place. Say so, rather than letting a document
+                // quietly mean something different once loaded.
                 if (field.Kind != FsmParamKind.FsmEvent)
                     result.Notes.Add(
-                        $"{label}: the source had no {field.Kind} here, so none was built. " +
-                        "PlayMaker reads .Value in OnEnter - if this state runs, it will " +
-                        "throw. Set a value in the source rather than relying on import.");
+                        $"{label}: marked absent, but PlayMaker's loader builds a default " +
+                        $"{field.Kind} on commit, so absence is not preserved for value " +
+                        "wrappers. Set a value in the source if you care what it holds.");
                 return;
             }
 
