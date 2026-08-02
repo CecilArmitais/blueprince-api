@@ -382,8 +382,19 @@ pool, never copied, and the marker is the author's own object.
 > No C#, no root-FSM copy, no `Room Pickups` proxy. The recipe and the measurements are
 > in [`item-spawning.md`](../../Documents/UnityExplorerClaude/games/blue-prince/item-spawning.md).
 >
+> **The RANDOM draw works too** — verified 2026-08-02 with an authored 11-state FSM:
+> three items placed on the floor, `PreSpawn 52 -> 49`, `EstateItems 0 -> 3`. The ledger
+> movement is the proof, since only the real mechanism takes items out of circulation
+> estate-wide. A room needs a `Room Pickups` proxy and `<ITEM> SPWN` markers on the
+> rig's own object, with candidates drawn from `PreSpawn` **by reference**.
+>
+> Do not depend on luck for a deterministic result: clamp `DropTarget` to `ArrayCount`
+> after the handshake, which is what Nook's `State 3` already does. It survives day
+> transitions with no re-arming.
+>
 > What remains is authoring ergonomics — a `BpItem` marker in the exporter that becomes
-> a generated `PmtSpawn` — not capability.
+> a generated `PmtSpawn`, and markers shipped as empty objects in the bundle — not
+> capability.
 
 **That last question is now answered, and it is not a blocker.**
 `__SYSTEM/THE DRAFT/PLAN MANAGEMENT`, state `Map Update Code`, sends `Begin` to the
