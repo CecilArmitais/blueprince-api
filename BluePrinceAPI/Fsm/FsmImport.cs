@@ -317,6 +317,17 @@ namespace BluePrinceAPI
                 st.Description = Text(stateElements[i], "description");
                 st.IsSequence  = Flag(stateElements[i], "isSequence");
                 st.Transitions = FsmArrays.Empty<FsmTransition>();
+
+                // Schema 2. Absent on a version-1 document, which leaves PlayMaker's
+                // defaults - the same values those documents were exported with.
+                if (stateElements[i].TryGetProperty("colorIndex", out var ci)
+                    && ci.ValueKind == JsonValueKind.Number)
+                    st.ColorIndex = ci.GetInt32();
+                if (stateElements[i].TryGetProperty("maxLoopCount", out var mlc)
+                    && mlc.ValueKind == JsonValueKind.Number
+                    && !FsmReflect.TrySetStateMaxLoopCount(st, mlc.GetInt32(), out var mlcFail))
+                    result.Problems.Add($"state '{st.Name}': maxLoopCount - {mlcFail}");
+
                 states[i] = st;
             }
             fsm.states = states;
@@ -345,6 +356,20 @@ namespace BluePrinceAPI
             if (root.TryGetProperty("variables", out var varsEl))
                 foreach (var v in varsEl.EnumerateArray())
                     BuildVariable(fsm, v, owner, result);
+
+            // ── 3b. FSM-level settings ───────────────────────────────────
+            // Applied BEFORE the assignment, so the Init triggered by it sees the
+            // finished object rather than a half-configured one.
+            ApplySettings(root, fsm, result);
+
+            // The template is recorded, never re-linked. Assigning one would hand the
+            // graph back to the template on the next Init and discard this document -
+            // see the templated-FSM finding in FSM-SUPPORT.md.
+            var templateName = Text(root, "template");
+            if (!string.IsNullOrEmpty(templateName))
+                result.Notes.Add(
+                    $"source FSM used template '{templateName}'; imported as a self-contained "
+                    + "copy with no template link, so a later Init cannot overwrite it");
 
             // ── 4. ASSIGN. Init runs here and clears actions[]. ──────────
             component.Fsm = fsm;
@@ -386,6 +411,80 @@ namespace BluePrinceAPI
             // so the actions installed above are already the ones PlayMaker would
             // build, with bindings resolved and wiring set.
         }
+
+        /// <summary>
+        /// FSM-level settings, chiefly WHICH UNITY MESSAGES THE FSM RESPONDS TO.
+        ///
+        /// PlayMaker does not recompute these from the actions - three measured subjects
+        /// imported with ok=True and came back deaf to OnTriggerEnter - so an FSM built
+        /// without them is silently inert to triggers, collisions and the rest.
+        ///
+        /// A version-1 document has no `settings` block. Every read below falls back to
+        /// the value the fresh Fsm already carries, so an old document imports exactly
+        /// as it did before rather than being reset to false.
+        /// </summary>
+        private static void ApplySettings(JsonElement root, Fsm fsm, FsmImportResult result)
+        {
+            if (!root.TryGetProperty("settings", out var s) || s.ValueKind != JsonValueKind.Object)
+            {
+                result.Notes.Add(
+                    "document has no 'settings' block (schema 1); Unity message handling "
+                    + "left at PlayMaker's defaults");
+                return;
+            }
+
+            fsm.RestartOnEnable              = Flag(s, "restartOnEnable", fsm.RestartOnEnable);
+            fsm.ResetVariablesOnEnable       = Flag(s, "resetVariablesOnEnable", fsm.ResetVariablesOnEnable);
+            fsm.ManualUpdate                 = Flag(s, "manualUpdate", fsm.ManualUpdate);
+            fsm.KeepDelayedEventsOnStateExit = Flag(s, "keepDelayedEventsOnStateExit", fsm.KeepDelayedEventsOnStateExit);
+            fsm.ShowStateLabel               = Flag(s, "showStateLabel", fsm.ShowStateLabel);
+            fsm.MouseEvents                  = Flag(s, "mouseEvents", fsm.MouseEvents);
+            fsm.HandleLevelLoaded            = Flag(s, "handleLevelLoaded", fsm.HandleLevelLoaded);
+            fsm.HandleTriggerEnter           = Flag(s, "handleTriggerEnter", fsm.HandleTriggerEnter);
+            fsm.HandleTriggerExit            = Flag(s, "handleTriggerExit", fsm.HandleTriggerExit);
+            fsm.HandleTriggerStay            = Flag(s, "handleTriggerStay", fsm.HandleTriggerStay);
+            fsm.HandleCollisionEnter         = Flag(s, "handleCollisionEnter", fsm.HandleCollisionEnter);
+            fsm.HandleCollisionExit          = Flag(s, "handleCollisionExit", fsm.HandleCollisionExit);
+            fsm.HandleCollisionStay          = Flag(s, "handleCollisionStay", fsm.HandleCollisionStay);
+            fsm.HandleTriggerEnter2D         = Flag(s, "handleTriggerEnter2D", fsm.HandleTriggerEnter2D);
+            fsm.HandleTriggerExit2D          = Flag(s, "handleTriggerExit2D", fsm.HandleTriggerExit2D);
+            fsm.HandleTriggerStay2D          = Flag(s, "handleTriggerStay2D", fsm.HandleTriggerStay2D);
+            fsm.HandleCollisionEnter2D       = Flag(s, "handleCollisionEnter2D", fsm.HandleCollisionEnter2D);
+            fsm.HandleCollisionExit2D        = Flag(s, "handleCollisionExit2D", fsm.HandleCollisionExit2D);
+            fsm.HandleCollisionStay2D        = Flag(s, "handleCollisionStay2D", fsm.HandleCollisionStay2D);
+            fsm.HandleParticleCollision      = Flag(s, "handleParticleCollision", fsm.HandleParticleCollision);
+            fsm.HandleControllerColliderHit  = Flag(s, "handleControllerColliderHit", fsm.HandleControllerColliderHit);
+            fsm.HandleJointBreak             = Flag(s, "handleJointBreak", fsm.HandleJointBreak);
+            fsm.HandleJointBreak2D           = Flag(s, "handleJointBreak2D", fsm.HandleJointBreak2D);
+            fsm.HandleOnGUI                  = Flag(s, "handleOnGUI", fsm.HandleOnGUI);
+            fsm.HandleFixedUpdate            = Flag(s, "handleFixedUpdate", fsm.HandleFixedUpdate);
+            fsm.HandleLateUpdate             = Flag(s, "handleLateUpdate", fsm.HandleLateUpdate);
+            fsm.HandleApplicationEvents      = Flag(s, "handleApplicationEvents", fsm.HandleApplicationEvents);
+            fsm.HandleAnimatorMove           = Flag(s, "handleAnimatorMove", fsm.HandleAnimatorMove);
+            fsm.HandleAnimatorIK             = Flag(s, "handleAnimatorIK", fsm.HandleAnimatorIK);
+            fsm.HandleLegacyNetworking       = Flag(s, "handleLegacyNetworking", fsm.HandleLegacyNetworking);
+        }
+
+        /// <summary>
+        /// One of FsmProperty's typed slots. Absent or missing yields null, which is the
+        /// slot's own resting state - the exporter writes `absent` for exactly that.
+        /// </summary>
+        private static T PropertySlot<T>(JsonElement spec, string key, FsmParamKind kind,
+                                         Transform owner, string label, FsmImportResult result)
+            where T : Il2CppSystem.Object
+        {
+            if (!spec.TryGetProperty(key, out var el) || el.ValueKind != JsonValueKind.Object) return null;
+            if (IsAbsent(el)) return null;
+            var built = BuildValue(kind, null, el, owner, $"{label}.{key}", result);
+            return built?.TryCast<T>();
+        }
+
+        /// <summary>A bool with an explicit fallback, for keys a schema-1 document lacks.</summary>
+        private static bool Flag(JsonElement holder, string name, bool fallback)
+            => holder.TryGetProperty(name, out var el)
+               && (el.ValueKind == JsonValueKind.True || el.ValueKind == JsonValueKind.False)
+                ? el.ValueKind == JsonValueKind.True
+                : fallback;
 
         // ── transitions ──────────────────────────────────────────────────────
 
@@ -458,7 +557,18 @@ namespace BluePrinceAPI
                     return;
             }
 
-            if (made != null) FsmStructure.AddVariable(fsm, made);
+            if (made == null) return;
+
+            // Schema 2. showInInspector is what exposes a variable on the component and
+            // to templates - 6124 variables set it, and it was measured LOST before this.
+            // Defaults come from the freshly-made variable, so schema-1 documents are
+            // unaffected.
+            made.ShowInInspector = Flag(el, "showInInspector", made.ShowInInspector);
+            made.NetworkSync     = Flag(el, "networkSync", made.NetworkSync);
+            var tooltip = Text(el, "tooltip");
+            if (tooltip != null) made.Tooltip = tooltip;
+
+            FsmStructure.AddVariable(fsm, made);
         }
 
         // ── actions ──────────────────────────────────────────────────────────
@@ -581,7 +691,8 @@ namespace BluePrinceAPI
                 var index = 0;
                 foreach (var item in items.EnumerateArray())
                 {
-                    var element = BuildValue(field, item, owner, $"{label}[{index}]", result);
+                    var element = BuildValue(field.Kind, elementType, item, owner,
+                                             $"{label}[{index}]", result);
                     if (element != null) arr.SetValue(element, index);
                     index++;
                 }
@@ -592,18 +703,28 @@ namespace BluePrinceAPI
             }
 
 
-            var value = BuildValue(field, spec, owner, label, result);
+            var value = BuildValue(field.Kind, field.Field?.FieldType, spec, owner, label, result);
             if (value == null) return;
 
             if (!FsmReflect.TryWriteRaw(action, field, value, out var failure))
                 result.Problems.Add($"{label}: {failure}");
         }
 
-        private static Il2CppSystem.Object BuildValue(FsmParam field, JsonElement spec,
-                                                            Transform owner, string label,
-                                                            FsmImportResult result)
+        /// <summary>
+        /// Rebuild one value.
+        ///
+        /// Takes the KIND and the field's DECLARED TYPE rather than the FsmParam itself,
+        /// so that nested wrappers - FsmProperty carries fifteen of them - can be rebuilt
+        /// through this same path instead of a parallel set of builders that would drift
+        /// from it. `declaredType` is only consulted for RawEnum, where the field is
+        /// authoritative; nested callers pass null because they have no field.
+        /// </summary>
+        private static Il2CppSystem.Object BuildValue(FsmParamKind kind,
+                                                      Il2CppSystem.Type declaredType,
+                                                      JsonElement spec,
+                                                      Transform owner, string label,
+                                                      FsmImportResult result)
         {
-            var kind = field.Kind;
             // A "var" key means this parameter REFERENCES an FSM variable. It must be
             // rebuilt as a reference, not as whatever value that variable currently
             // holds - one parameter in five is bound, so getting this wrong would
@@ -656,15 +777,147 @@ namespace BluePrinceAPI
                 case FsmParamKind.RawBool:   return Flag(spec, "value");
                 case FsmParamKind.RawInt:    return Int(spec, "value");
 
+                // ── bare structs declared on the action ──────────────────────
+                // The exporter has always written these; only the rebuild was missing,
+                // so every one of them was a Problem that tore down the whole import.
+                //
+                // They must be handed back BOXED - the field is a struct, not a wrapper,
+                // and there is no implicit conversion from a Unity struct to
+                // Il2CppSystem.Object. BoxIl2CppObject() is the route that works.
+                case FsmParamKind.RawVector2:
+                    return new Vector2(Flt(spec, "x"), Flt(spec, "y")).BoxIl2CppObject();
+                case FsmParamKind.RawVector3:
+                    return new Vector3(Flt(spec, "x"), Flt(spec, "y"), Flt(spec, "z")).BoxIl2CppObject();
+                case FsmParamKind.RawColor:
+                    return new Color(Flt(spec, "r"), Flt(spec, "g"), Flt(spec, "b"), Flt(spec, "a")).BoxIl2CppObject();
+                case FsmParamKind.RawQuaternion:
+                    return new Quaternion(Flt(spec, "x"), Flt(spec, "y"), Flt(spec, "z"), Flt(spec, "w")).BoxIl2CppObject();
+                case FsmParamKind.RawRect:
+                    return new Rect(Flt(spec, "x"), Flt(spec, "y"), Flt(spec, "w"), Flt(spec, "h")).BoxIl2CppObject();
+
+                // ── FsmProperty: the largest blocker, 1955 FSMs ──────────────
+                // Rebuilt through BuildValue for every nested slot, so the wrappers here
+                // get exactly the same treatment - variable binding, object references,
+                // absent markers - as a top-level parameter. That is why BuildValue takes
+                // a kind rather than an FsmParam.
+                case FsmParamKind.FsmProperty:
+                {
+                    var p = new FsmProperty();
+                    p.TargetTypeName = Text(spec, "targetTypeName");
+                    p.PropertyName   = Text(spec, "propertyName");
+                    p.setProperty    = Flag(spec, "setProperty");
+
+                    // The resolved Types are caches PlayMaker rebuilds from the names,
+                    // but setting them when the type exists saves that work and makes a
+                    // missing type visible here rather than at first use.
+                    if (!string.IsNullOrEmpty(p.TargetTypeName))
+                    {
+                        var tt = FsmRef.FindType(p.TargetTypeName);
+                        if (tt != null) p.TargetType = tt;
+                        else result.Notes.Add(
+                            $"{label}: target type '{p.TargetTypeName}' not found; PlayMaker will re-resolve at use");
+                    }
+                    var propTypeName = Text(spec, "propertyType");
+                    if (!string.IsNullOrEmpty(propTypeName))
+                    {
+                        var pt = FsmRef.FindType(propTypeName);
+                        if (pt != null) p.PropertyType = pt;
+                    }
+
+                    p.TargetObject        = PropertySlot<FsmObject>(spec, "target", FsmParamKind.FsmObject, owner, label, result);
+                    p.BoolParameter       = PropertySlot<FsmBool>(spec, "bool", FsmParamKind.FsmBool, owner, label, result);
+                    p.FloatParameter      = PropertySlot<FsmFloat>(spec, "float", FsmParamKind.FsmFloat, owner, label, result);
+                    p.IntParameter        = PropertySlot<FsmInt>(spec, "int", FsmParamKind.FsmInt, owner, label, result);
+                    p.GameObjectParameter = PropertySlot<FsmGameObject>(spec, "gameObject", FsmParamKind.FsmGameObject, owner, label, result);
+                    p.StringParameter     = PropertySlot<FsmString>(spec, "string", FsmParamKind.FsmString, owner, label, result);
+                    p.Vector2Parameter    = PropertySlot<FsmVector2>(spec, "vector2", FsmParamKind.FsmVector2, owner, label, result);
+                    p.Vector3Parameter    = PropertySlot<FsmVector3>(spec, "vector3", FsmParamKind.FsmVector3, owner, label, result);
+                    p.RectParamater       = PropertySlot<FsmRect>(spec, "rect", FsmParamKind.FsmRect, owner, label, result);
+                    p.QuaternionParameter = PropertySlot<FsmQuaternion>(spec, "quaternion", FsmParamKind.FsmQuaternion, owner, label, result);
+                    p.ObjectParameter     = PropertySlot<FsmObject>(spec, "object", FsmParamKind.FsmObject, owner, label, result);
+                    p.MaterialParameter   = PropertySlot<FsmMaterial>(spec, "material", FsmParamKind.FsmMaterial, owner, label, result);
+                    p.TextureParameter    = PropertySlot<FsmTexture>(spec, "texture", FsmParamKind.FsmTexture, owner, label, result);
+                    p.ColorParameter      = PropertySlot<FsmColor>(spec, "color", FsmParamKind.FsmColor, owner, label, result);
+                    p.EnumParameter       = PropertySlot<FsmEnum>(spec, "enum", FsmParamKind.FsmEnum, owner, label, result);
+                    return p;
+                }
+
+                // ── AnimationCurve: 1083 FSMs could not import without this ──
+                case FsmParamKind.AnimationCurve:
+                {
+                    var fc = new FsmAnimationCurve();
+                    if (!spec.TryGetProperty("keys", out var keysEl)
+                        || keysEl.ValueKind != JsonValueKind.Array)
+                        return fc;                       // the source curve was null
+
+                    var frames = new List<Keyframe>();
+                    foreach (var k in keysEl.EnumerateArray())
+                    {
+                        // The 4-arg constructor is the one that carries tangents; the
+                        // weights have to be assigned afterwards or they silently reset
+                        // to Unity's 1/3 default and the curve changes shape.
+                        var kf = new Keyframe(Flt(k, "time"), Flt(k, "value"),
+                                              Flt(k, "inTangent"), Flt(k, "outTangent"));
+                        kf.inWeight  = Flt(k, "inWeight");
+                        kf.outWeight = Flt(k, "outWeight");
+                        kf.weightedMode = (WeightedMode)Int(k, "weightedMode");
+                        frames.Add(kf);
+                    }
+
+                    var arr = new Il2CppInterop.Runtime.InteropTypes.Arrays
+                                  .Il2CppStructArray<Keyframe>(frames.Count);
+                    for (var i = 0; i < frames.Count; i++) arr[i] = frames[i];
+
+                    var curve = new AnimationCurve();
+                    curve.keys = arr;
+                    curve.preWrapMode  = (WrapMode)Int(spec, "preWrapMode");
+                    curve.postWrapMode = (WrapMode)Int(spec, "postWrapMode");
+                    fc.curve = curve;
+                    return fc;
+                }
+
+                // ── FsmEnum: the WRAPPER, distinct from RawEnum ──────────────
+                // RawEnum is a bare enum field whose type comes from the field itself.
+                // FsmEnum is a wrapper carrying its OWN EnumType, so unlike RawEnum
+                // there is no field-declared type to rebuild against and the document's
+                // type name is the only identity available. It is resolved and checked
+                // rather than trusted: a name this build does not have is refused, not
+                // silently left as a null-typed enum that writes without complaint.
+                case FsmParamKind.FsmEnum:
+                {
+                    var x = new FsmEnum(boundTo ?? "");
+                    if (boundTo != null) return x;
+
+                    var typeName = Text(spec, "enumType");
+                    if (string.IsNullOrEmpty(typeName)) return x;   // legitimately unset
+
+                    var enumType = FsmRef.FindType(typeName);
+                    if (enumType == null || !enumType.IsEnum)
+                    {
+                        result.Problems.Add(
+                            $"{label}: enum type '{typeName}' is not available in this build");
+                        return null;
+                    }
+                    x.EnumType = enumType;
+
+                    var valueName = Text(spec, "value");
+                    if (string.IsNullOrEmpty(valueName)) return x;
+                    try { x.RawValue = Il2CppSystem.Enum.Parse(enumType, valueName); }
+                    catch (System.Exception)
+                    {
+                        result.Notes.Add(
+                            $"{label}: '{valueName}' is not a member of {typeName}; left at default");
+                    }
+                    return x;
+                }
+
                 case FsmParamKind.RawEnum:
                 {
                     // Rebuilt against the FIELD's own declared type, never the type
                     // NAME in the document. The field is authoritative; a document
                     // naming a type this build does not have would otherwise produce a
                     // value of the wrong type that writes without complaint.
-                    var enumType = field.IsArray
-                        ? field.Field.FieldType.GetElementType()
-                        : field.Field.FieldType;
+                    var enumType = declaredType;
                     if (enumType == null || !enumType.IsEnum)
                     {
                         result.Problems.Add($"{label}: classified RawEnum but the field is not an enum.");

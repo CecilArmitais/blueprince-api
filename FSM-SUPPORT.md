@@ -223,6 +223,59 @@ value read live, not merely by document bytes.
 > import takes the element type - but no measured content exercises one, and
 > `IgnoreEvents+EventType[]` exists. Recorded rather than claimed.
 
+### Schema 2 - the audit's gaps closed
+
+Verified live 2026-08-02, every check carrying a positive control:
+
+```
+T1  FSMs containing an unimplemented kind   2775 -> 15      (FsmArray only)
+T2  handleTriggerEnter / Exit               True -> True    PRESERVED
+T3  FsmState.maxLoopCount                   3 non-default states, 3 preserved
+T4  NamedVariable.showInInspector           1 non-default variable, preserved
+T5  FsmProperty subject                     imports, byte-identical (24761)
+T6  AnimationCurve subject                  imports, byte-identical (38518)
+T7  CONTROL Nook rig                        byte-identical (83246)
+T7  CONTROL Gift Shop door                  identical except `template` (221032)
+```
+
+**`FsmProperty` drove a refactor rather than a special case.** `BuildValue` now takes
+`(kind, declaredType, ...)` instead of an `FsmParam`, so FsmProperty's fifteen nested
+wrappers rebuild through the SAME path as a top-level parameter - variable binding,
+object references, absent markers - rather than a parallel set of builders that would
+drift from it. `declaredType` is consulted only by RawEnum, where the field is
+authoritative; nested callers pass null because they have no field.
+
+Two interop details that the compiler caught and are worth keeping: a Unity struct boxes
+with `BoxIl2CppObject()` and a plain `int` does not - it needs the implicit conversion.
+And `FsmState.maxLoopCount` has **no setter at all**, so it is reached by reflection on
+its auto-property backing field in both directions.
+
+`AnimationCurve` carries the keyframe WEIGHTS and `weightedMode` explicitly. The 4-argument
+`Keyframe` constructor takes tangents only, and the weights silently reset to Unity's 1/3
+default - which changes the curve's shape without changing its key count.
+
+#### Byte-identity now has a second precondition: an UNTEMPLATED source
+
+A templated FSM no longer round-trips byte-identically, and that is correct rather than a
+regression. The document records `template` as provenance, the import deliberately does
+not re-link, so the copy re-exports with `"template": null`. It is not lying - the copy
+genuinely has no template.
+
+Confirmed to be the ONLY difference rather than assumed: normalising that single field
+makes the Gift Shop door identical at 221032 bytes both ways. Any suite asserting
+byte-identity on a templated source must normalise `template`, and must not widen that
+exemption to anything else.
+
+Nook's baseline moves 79170 -> 83246, the cost of the settings block and the new
+per-state and per-variable keys.
+
+#### Still open: `FsmArray`
+
+15 FSMs, 315 parameters - deliberately not implemented in this pass. Its element storage
+is six parallel typed arrays behind private `type`/`objectType` fields, and writing
+against them without probing the accessors first is the kind of guess this file exists to
+discourage.
+
 ### The fidelity audit - what the format does NOT carry
 
 Prompted by the template question, every type the document describes was enumerated

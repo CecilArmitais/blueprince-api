@@ -215,6 +215,60 @@ namespace BluePrinceAPI
         /// checked rather than assumed, because a byte- or long-backed enum would
         /// otherwise read neighbouring memory as if it were the value.
         /// </summary>
+        /// <summary>
+        /// A state's per-state loop guard.
+        ///
+        /// Reached by reflection because PlayMaker exposes NO setter for it - `MaxLoopCount`
+        /// is not a declared property on FsmState, only a private auto-property backing
+        /// field. 3880 states in this game set it, and dropping it silently changes how
+        /// many times a state may re-enter before PlayMaker cuts the loop.
+        /// </summary>
+        private static FieldInfo _stateMaxLoop;
+
+        private static FieldInfo StateMaxLoopField(FsmStateHolder holder)
+        {
+            if (_stateMaxLoop != null) return _stateMaxLoop;
+            var type = holder.State.GetIl2CppType();
+            _stateMaxLoop = type.GetField(
+                "<maxLoopCount>k__BackingField",
+                BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+            return _stateMaxLoop;
+        }
+
+        /// <summary>Wrapper so the cached FieldInfo lookup has something to key on.</summary>
+        public struct FsmStateHolder
+        {
+            public HutongGames.PlayMaker.FsmState State;
+            public FsmStateHolder(HutongGames.PlayMaker.FsmState state) { State = state; }
+        }
+
+        public static int GetStateMaxLoopCount(HutongGames.PlayMaker.FsmState state)
+        {
+            if (state == null) return 0;
+            var f = StateMaxLoopField(new FsmStateHolder(state));
+            if (f == null) return 0;
+            try
+            {
+                var boxed = f.GetValue(state);
+                return boxed == null ? 0 : boxed.Unbox<int>();
+            }
+            catch (System.Exception) { return 0; }
+        }
+
+        public static bool TrySetStateMaxLoopCount(HutongGames.PlayMaker.FsmState state, int value,
+                                                   out string failure)
+        {
+            failure = null;
+            if (state == null) { failure = "state is null"; return false; }
+            var f = StateMaxLoopField(new FsmStateHolder(state));
+            if (f == null) { failure = "FsmState has no maxLoopCount backing field"; return false; }
+            // A plain int boxes through the implicit conversion; BoxIl2CppObject() is
+            // generated for il2cpp STRUCT types and does not apply here.
+            Il2CppSystem.Object boxed = value;
+            try { f.SetValue(state, boxed); return true; }
+            catch (System.Exception e) { failure = e.Message; return false; }
+        }
+
         public static bool TryReadEnumInt(Il2CppSystem.Object boxed, out int value, out string failure)
         {
             value = 0;

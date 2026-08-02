@@ -30,19 +30,31 @@ namespace BluePrinceAPI
     /// </summary>
     public static class FsmExport
     {
-        public const int SchemaVersion = 1;
+        /// <summary>
+        /// 2 adds `settings`, `template`, per-state `colorIndex`/`maxLoopCount` and
+        /// per-variable `showInInspector`/`tooltip`/`networkSync`. Version 1 documents
+        /// still import - every added key is optional and defaults to PlayMaker's own
+        /// default - but they cannot carry those settings, which is the point.
+        /// </summary>
+        public const int SchemaVersion = 2;
 
         /// <summary>Export an FSM component, using its GameObject as the path root.</summary>
         public static string ToJson(PlayMakerFSM component, bool pretty = true)
             => component == null
                 ? null
-                : ToJson(component.Fsm, component.transform, pretty);
+                : ToJson(component.Fsm, component.transform, pretty, component);
 
         /// <summary>
         /// Export an FSM. <paramref name="owner"/> is the transform relative paths
         /// are measured from; pass null and every scene reference becomes absolute.
+        ///
+        /// <paramref name="component"/> is optional and exists for one reason: the
+        /// COMPONENT tier is not reachable from an <see cref="Fsm"/>. `fsmTemplate`
+        /// lives on PlayMakerFSM, so a document produced without the component cannot
+        /// record which template the graph came from.
         /// </summary>
-        public static string ToJson(Fsm fsm, Transform owner, bool pretty = true)
+        public static string ToJson(Fsm fsm, Transform owner, bool pretty = true,
+                                    PlayMakerFSM component = null)
         {
             if (fsm == null) return null;
 
@@ -53,6 +65,19 @@ namespace BluePrinceAPI
             j.Str("startState", fsm.StartState);
             j.Str("description", fsm.description);
 
+            // Informational ONLY. The importer deliberately never re-links a template:
+            // assigning one hands the graph back to it on the next Init and discards
+            // everything this document says. Recorded because a format that cannot
+            // state a difference cannot round-trip it.
+            FsmTemplate template = null;
+            if (component != null)
+            {
+                try { template = component.FsmTemplate; }
+                catch (System.Exception) { template = null; }
+            }
+            j.Str("template", template == null ? null : template.name);
+
+            WriteSettings(j, fsm);
             WriteEvents(j, fsm);
             WriteVariables(j, fsm, owner);
             WriteTransitions(j, "globalTransitions", fsm.GlobalTransitions);
@@ -60,6 +85,53 @@ namespace BluePrinceAPI
 
             j.EndObj();
             return j.ToString();
+        }
+
+        // ── FSM-level settings ───────────────────────────────────────────────
+        //
+        // These decide WHICH UNITY MESSAGES THE FSM RESPONDS TO, and PlayMaker does not
+        // recompute them from the actions - measured on three subjects, each of which
+        // imported with ok=True, produced a byte-identical document, and came back deaf
+        // to OnTriggerEnter. 1110 FSMs in this game set handleTriggerEnter and 1021 set
+        // handleTriggerExit.
+        //
+        // Everything here is written even when it holds PlayMaker's default. A settings
+        // block that omits its defaults cannot distinguish "false" from "not recorded",
+        // which is the same failure the `absent` wrapper marker exists to prevent.
+        private static void WriteSettings(Json j, Fsm fsm)
+        {
+            j.Obj("settings");
+            j.Bool("restartOnEnable", fsm.RestartOnEnable);
+            j.Bool("resetVariablesOnEnable", fsm.ResetVariablesOnEnable);
+            j.Bool("manualUpdate", fsm.ManualUpdate);
+            j.Bool("keepDelayedEventsOnStateExit", fsm.KeepDelayedEventsOnStateExit);
+            j.Bool("showStateLabel", fsm.ShowStateLabel);
+            j.Bool("mouseEvents", fsm.MouseEvents);
+            j.Bool("handleLevelLoaded", fsm.HandleLevelLoaded);
+            j.Bool("handleTriggerEnter", fsm.HandleTriggerEnter);
+            j.Bool("handleTriggerExit", fsm.HandleTriggerExit);
+            j.Bool("handleTriggerStay", fsm.HandleTriggerStay);
+            j.Bool("handleCollisionEnter", fsm.HandleCollisionEnter);
+            j.Bool("handleCollisionExit", fsm.HandleCollisionExit);
+            j.Bool("handleCollisionStay", fsm.HandleCollisionStay);
+            j.Bool("handleTriggerEnter2D", fsm.HandleTriggerEnter2D);
+            j.Bool("handleTriggerExit2D", fsm.HandleTriggerExit2D);
+            j.Bool("handleTriggerStay2D", fsm.HandleTriggerStay2D);
+            j.Bool("handleCollisionEnter2D", fsm.HandleCollisionEnter2D);
+            j.Bool("handleCollisionExit2D", fsm.HandleCollisionExit2D);
+            j.Bool("handleCollisionStay2D", fsm.HandleCollisionStay2D);
+            j.Bool("handleParticleCollision", fsm.HandleParticleCollision);
+            j.Bool("handleControllerColliderHit", fsm.HandleControllerColliderHit);
+            j.Bool("handleJointBreak", fsm.HandleJointBreak);
+            j.Bool("handleJointBreak2D", fsm.HandleJointBreak2D);
+            j.Bool("handleOnGUI", fsm.HandleOnGUI);
+            j.Bool("handleFixedUpdate", fsm.HandleFixedUpdate);
+            j.Bool("handleLateUpdate", fsm.HandleLateUpdate);
+            j.Bool("handleApplicationEvents", fsm.HandleApplicationEvents);
+            j.Bool("handleAnimatorMove", fsm.HandleAnimatorMove);
+            j.Bool("handleAnimatorIK", fsm.HandleAnimatorIK);
+            j.Bool("handleLegacyNetworking", fsm.HandleLegacyNetworking);
+            j.EndObj();
         }
 
         // ── events ───────────────────────────────────────────────────────────
@@ -96,6 +168,11 @@ namespace BluePrinceAPI
                     j.Obj();
                     j.Str("name", v.Name);
                     j.Str("type", v.GetIl2CppType().Name);
+                    // showInInspector is not cosmetic: it is what exposes a variable on
+                    // the component's inspector and to templates. 6124 variables set it.
+                    j.Bool("showInInspector", v.ShowInInspector);
+                    j.Str("tooltip", v.Tooltip);
+                    j.Bool("networkSync", v.NetworkSync);
                     WriteNamedValue(j, "value", v, owner);
                     j.EndObj();
                 }
@@ -117,6 +194,10 @@ namespace BluePrinceAPI
                     j.Str("name", s.Name);
                     j.Str("description", s.Description);
                     j.Bool("isSequence", s.IsSequence);
+                    // maxLoopCount is the per-state re-entry guard - 3880 states set it,
+                    // and it has no setter, so it is reached by reflection both ways.
+                    j.Num("maxLoopCount", FsmReflect.GetStateMaxLoopCount(s));
+                    j.Num("colorIndex", s.ColorIndex);
                     WriteTransitions(j, "transitions", s.Transitions);
 
                     j.Arr("actions");
@@ -385,6 +466,75 @@ namespace BluePrinceAPI
                     return;
                 }
 
+                // ── FsmProperty: 1955 FSMs, 8215 parameters ──────────────────
+                // The single biggest blocker. It is a late-bound property accessor: a
+                // target object, a type name, a property name, and FIFTEEN typed value
+                // slots of which one is live. Every slot is written, for the same reason
+                // FsmVar writes all of its own - trusting the type tag to say which one
+                // matters is one more thing an importer can get wrong, and the unused
+                // slots cost almost nothing.
+                //
+                // TargetTypeName and PropertyName are the identity that survives; the
+                // resolved Type/MemberInfo are runtime caches PlayMaker rebuilds.
+                case FsmParamKind.FsmProperty:
+                {
+                    var p = value.Cast<FsmProperty>();
+                    j.Str("targetTypeName", p.TargetTypeName);
+                    j.Str("propertyName", p.PropertyName);
+                    j.Str("propertyType", p.PropertyType == null ? null : p.PropertyType.FullName);
+                    j.Bool("setProperty", p.setProperty);
+
+                    PropertySlot(j, "target", p.TargetObject, FsmParamKind.FsmObject, owner);
+                    PropertySlot(j, "bool", p.BoolParameter, FsmParamKind.FsmBool, owner);
+                    PropertySlot(j, "float", p.FloatParameter, FsmParamKind.FsmFloat, owner);
+                    PropertySlot(j, "int", p.IntParameter, FsmParamKind.FsmInt, owner);
+                    PropertySlot(j, "gameObject", p.GameObjectParameter, FsmParamKind.FsmGameObject, owner);
+                    PropertySlot(j, "string", p.StringParameter, FsmParamKind.FsmString, owner);
+                    PropertySlot(j, "vector2", p.Vector2Parameter, FsmParamKind.FsmVector2, owner);
+                    PropertySlot(j, "vector3", p.Vector3Parameter, FsmParamKind.FsmVector3, owner);
+                    PropertySlot(j, "rect", p.RectParamater, FsmParamKind.FsmRect, owner);
+                    PropertySlot(j, "quaternion", p.QuaternionParameter, FsmParamKind.FsmQuaternion, owner);
+                    PropertySlot(j, "object", p.ObjectParameter, FsmParamKind.FsmObject, owner);
+                    PropertySlot(j, "material", p.MaterialParameter, FsmParamKind.FsmMaterial, owner);
+                    PropertySlot(j, "texture", p.TextureParameter, FsmParamKind.FsmTexture, owner);
+                    PropertySlot(j, "color", p.ColorParameter, FsmParamKind.FsmColor, owner);
+                    PropertySlot(j, "enum", p.EnumParameter, FsmParamKind.FsmEnum, owner);
+                    return;
+                }
+
+                // ── AnimationCurve: 1083 FSMs, 3219 parameters ───────────────
+                // Previously emitted as an `unsupported` marker, which made every one of
+                // those FSMs unimportable. The wrapper is FsmAnimationCurve and the
+                // payload is a plain UnityEngine.AnimationCurve, so the keyframes are
+                // the data - including the WEIGHTS and weighted mode, which a
+                // four-argument Keyframe constructor silently drops.
+                case FsmParamKind.AnimationCurve:
+                {
+                    var fc = value.Cast<FsmAnimationCurve>();
+                    var curve = fc.curve;
+                    if (curve == null) { j.Null("keys"); return; }
+
+                    j.Num("preWrapMode", (int)curve.preWrapMode);
+                    j.Num("postWrapMode", (int)curve.postWrapMode);
+                    j.Arr("keys");
+                    var keys = curve.keys;
+                    for (var i = 0; keys != null && i < keys.Length; i++)
+                    {
+                        var k = keys[i];
+                        j.Obj();
+                        j.Num("time", k.time);
+                        j.Num("value", k.value);
+                        j.Num("inTangent", k.inTangent);
+                        j.Num("outTangent", k.outTangent);
+                        j.Num("inWeight", k.inWeight);
+                        j.Num("outWeight", k.outWeight);
+                        j.Num("weightedMode", (int)k.weightedMode);
+                        j.EndObj();
+                    }
+                    j.EndArr();
+                    return;
+                }
+
                 // ── genuinely rare: recorded as unsupported, never dropped ───
                 // FsmProperty (324), AnimationCurve (198), FsmArray (2) across 1500
                 // FSMs. Emitting a marker means an importer can refuse loudly; a
@@ -412,6 +562,22 @@ namespace BluePrinceAPI
         /// behaviour, not a round-trip regression - byte-identical is a property of
         /// bind mode only.
         /// </summary>
+        /// <summary>
+        /// One of FsmProperty's typed slots, as a named sub-object.
+        ///
+        /// A null slot is written with the same `absent` marker a missing parameter
+        /// wrapper uses, because it is the same distinction: no wrapper at all, versus a
+        /// wrapper holding a value.
+        /// </summary>
+        private static void PropertySlot(Json j, string key, Il2CppSystem.Object wrapper,
+                                         FsmParamKind kind, Transform owner)
+        {
+            j.Obj(key);
+            if (wrapper == null) j.Bool("absent", true);
+            else WriteWrapperBody(j, wrapper, kind, owner);
+            j.EndObj();
+        }
+
         private static void Ref(Json j, string encoded)
         {
             j.Str("ref", encoded);

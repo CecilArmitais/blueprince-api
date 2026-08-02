@@ -426,7 +426,7 @@ namespace BluePrinceAPI
         /// of this runtime rather than a documented guarantee, and 87 assemblies is a
         /// cheap thing to be sure about.
         /// </summary>
-        private static Il2CppSystem.Type FindType(string fullName)
+        public static Il2CppSystem.Type FindType(string fullName)
         {
             if (string.IsNullOrEmpty(fullName)) return null;
             if (_typeCache.TryGetValue(fullName, out var cached)) return cached;
