@@ -223,6 +223,55 @@ value read live, not merely by document bytes.
 > import takes the element type - but no measured content exercises one, and
 > `IgnoreEvents+EventType[]` exists. Recorded rather than claimed.
 
+### Templates are NOT handled, and byte-identity has a precondition
+
+**`PlayMakerFSM.FsmTemplate` is not exported, not imported, and not represented.**
+`FsmTemplate` appears in the codebase only as an action *parameter* kind
+(`FsmTemplateControl`); the component's own template field is untouched. Measured:
+
+```
+SOURCE    Dining Room(Clone) door   states=77   FsmTemplate='doorfsm-new'
+IMPORTED  same document             states=77   FsmTemplate=<null>
+```
+
+What this means is better than it sounds, and worth being deliberate about rather than
+leaving as an accident. A templated FSM **rebuilds from its template on Init**, so:
+
+- the export captures the **template's** content, because that is what the live component
+  holds - the document describes what runs, which is right;
+- the import produces a **baked, self-contained snapshot with no template link**, which is
+  what a shipped room needs, since a custom bundle cannot supply `doorfsm-new`;
+- and an untemplated FSM **cannot be overwritten by a later Init**, so imported FSMs are
+  immune to the rebuild that makes runtime edits to templated FSMs precarious.
+
+The gap is that the difference is **unexpressible**. By the same standard applied to the
+`absent` wrapper - a format that cannot state a difference cannot round-trip it - the
+document should carry the template it came from, even if the importer keeps declining to
+re-link. Re-linking must never become the default: assigning a template to an imported
+component would hand the graph back to the template on the next Init and discard
+everything the document said.
+
+### Byte-identity only holds for FSMs that have NEVER RUN
+
+Every acceptance subject so far - Nook's rig, the Gift Shop door prefab - is an asset. A
+**running** FSM does not round-trip byte-exact, and that is not a failure:
+
+```
+live Dining Room door -> import -> re-export     237410 vs 237423 bytes, 11 params differ
+  Lock Check/ArrayListContains  variable  var='target tile'  int: 0 -> 11
+  State 8/ArrayListAdd          variable  var='me'           objectRef: null -> "owner"
+```
+
+Every one is an `FsmVar` cached slot with `useVariable: true`, and in every case the
+round trip made the cache **agree with the variable it names** - the document declares
+`target tile = 11` on both sides. The source was carrying stale caches because it had
+been running; the imported copy is freshly resolved by the mandatory reload. The action
+reads the variable, not the cache, so the copy is semantically identical and strictly
+less stale.
+
+> State the precondition when claiming byte-identity: it is a property of **unrun**
+> FSMs. Asserting it of a live subject would fail for a reason that is not a defect.
+
 ### Asset references - the gap that was filed as "small"
 
 Both bullets that used to sit here were wrong, and wrongly sized:
