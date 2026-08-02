@@ -223,6 +223,86 @@ value read live, not merely by document bytes.
 > import takes the element type - but no measured content exercises one, and
 > `IgnoreEvents+EventType[]` exists. Recorded rather than claimed.
 
+### Round-trip coverage, measured by DOING it: 96%
+
+Every gap in this file was found by censusing a population. A census cannot catch the
+next one, because the failure mode is always *the census counted the wrong population*.
+So the last pass stopped inferring coverage and actually exported and imported a broad
+sample - and immediately found a class four censuses had missed.
+
+```
+V1  FSMs blocked by a param kind OR a variable type      0 of 12049
+V3  broad sample actually round-tripped                255 FSMs
+       imported ok      245   (96%)
+       failed            10   - every one a deliberate refusal
+       byte-identical   217   (the rest are templated; the copy matches the TEMPLATE)
+```
+
+The ten failures are 5 ambiguous asset names and 5 references to objects not currently
+present - a prefab pointing at a scene object that exists only once placed. Both are the
+"refuse, never first-wins" rule working, not gaps.
+
+#### VARIABLES are a different population from PARAMETERS
+
+`FsmArray` was expected to be the last blocker. It was not, and the reason is instructive:
+the census counted action PARAMETERS, and FSM VARIABLES go through a different switch
+entirely (`BuildVariable`). **661 FSMs - 5% - could not import** because of a variable
+type, and none of it appeared in any parameter census:
+
+| variable type | variables | FSMs |
+|---|---|---|
+| `FsmTexture` | 2318 | 368 |
+| `FsmArray` | 216 | 29 |
+| `FsmObject` | 170 | 116 |
+| `FsmMaterial` | 151 | 151 |
+| `FsmEnum` | 10 | 6 |
+
+All five now rebuild **through `BuildValue`**, not by hand: these are the same wrapper
+classes a parameter uses, and the exporter writes them with the same keys. A parallel set
+of builders would drift from the parameter ones exactly as the two `template` paths began
+to. Export needed `FsmEnum` and `FsmArray` added too; the other three already wrote `ref`.
+
+This also corrects a claim made one section earlier. The unbound `FsmArray` path was
+described as unexercised by any measured content - but a VARIABLE of type `FsmArray` is
+unbound by definition, and there are 216 of them. It is real content, not speculation.
+
+#### `FsmArray` parameters: all 307 are BOUND
+
+Which makes them references, not values - nothing to serialize. The exporter already
+handled them via its `var` short-circuit and never reached the `unsupported` default, so
+the blocker was import-only: `BuildValue` fell to `default:` even though a bound array
+needs nothing rebuilt but its name.
+
+For the literal path, `Values` is the runtime view while six typed parallel arrays are
+what serializes, and **`SaveChanges()` is what reconciles them**. Skipping it leaves an
+array that reads correctly immediately and comes back empty later - a bug a round-trip
+test performed in one pass would not catch.
+
+#### The importer was STRICTER THAN THE RUNTIME
+
+The dominant sample failure - 24 of 34 - was `transition targets missing state`. The
+source is genuinely dangling:
+
+```
+transitions             113533
+matches a state exactly 111759
+matches nothing           1774     across 1472 of 12049 FSMs  (12%)
+case-only mismatches          0
+```
+
+`toFsmState` is null on every one, so PlayMaker never resolved them either and simply
+never takes those transitions. The game ships them and works.
+
+The code comment had always read *"Reported, not refused"* while the code called
+`Problems.Add`, and `Ok` is `Problems.Count == 0` - so it refused, and made 12% of the
+game unimportable over content that runs fine. Now a Note, with the transition kept and
+its `ToState` string intact so the copy dangles exactly where the source does. **Fidelity
+to the source includes its defects.**
+
+> A first reading of the message blamed a case mismatch - `'click'` versus `'Click'`.
+> There are ZERO case-only mismatches; the quoted name is the EVENT, not the state. The
+> measurement corrected the diagnosis before it reached the code.
+
 ### Templates are LINKED when the document asks - and a 220-byte stub builds a door
 
 The importer first refused to ever re-link a template, on the grounds that a templated

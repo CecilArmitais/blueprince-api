@@ -513,6 +513,30 @@ namespace BluePrinceAPI
                     return;
                 }
 
+                // ── FsmArray ─────────────────────────────────────────────────
+                // Every one of the 307 in this game is BOUND, so every one is already
+                // handled by the `var` short-circuit above and never reaches here. This
+                // is the unbound case: a literal array carried by the action itself.
+                // Unexercised by any measured content and written anyway, because the
+                // alternative is a format with a hole in it that nobody discovers until
+                // a document arrives carrying one.
+                case FsmParamKind.FsmArray:
+                {
+                    var fa = value.Cast<FsmArray>();
+                    j.Str("elementType", fa.ElementType.ToString());
+                    j.Str("objectTypeName", fa.ObjectTypeName);
+                    j.Arr("items");
+                    var vals = fa.Values;
+                    for (var i = 0; vals != null && i < vals.Length; i++)
+                    {
+                        j.Obj();
+                        WriteArrayElement(j, fa.ElementType, vals[i], owner);
+                        j.EndObj();
+                    }
+                    j.EndArr();
+                    return;
+                }
+
                 // ── FsmProperty: 1955 FSMs, 8215 parameters ──────────────────
                 // The single biggest blocker. It is a late-bound property accessor: a
                 // target object, a type name, a property name, and FIFTEEN typed value
@@ -610,6 +634,39 @@ namespace BluePrinceAPI
         /// bind mode only.
         /// </summary>
         /// <summary>
+        /// One element of an unbound FsmArray, written by the array's ELEMENT TYPE.
+        ///
+        /// The elements arrive as a boxed <c>Object[]</c>, so they are unboxed by the
+        /// declared type rather than by inspecting each one - the same reason RawInt and
+        /// friends unbox rather than cast. An element type this does not handle is marked
+        /// unsupported instead of guessed at, so an importer refuses loudly.
+        /// </summary>
+        private static void WriteArrayElement(Json j, VariableType type,
+                                              Il2CppSystem.Object element, Transform owner)
+        {
+            if (element == null) { j.Bool("absent", true); return; }
+
+            switch (type)
+            {
+                case VariableType.Int:    j.Num("value", element.Unbox<int>());   return;
+                case VariableType.Float:  j.Num("value", element.Unbox<float>()); return;
+                case VariableType.Bool:   j.Bool("value", element.Unbox<bool>()); return;
+                case VariableType.String: j.Str("value", element.ToString());     return;
+
+                case VariableType.GameObject:
+                case VariableType.Object:
+                case VariableType.Material:
+                case VariableType.Texture:
+                    Ref(j, FsmRef.Encode(element.TryCast<Object>(), owner));
+                    return;
+
+                default:
+                    j.Str("unsupported", type.ToString());
+                    return;
+            }
+        }
+
+        /// <summary>
         /// One of FsmProperty's typed slots, as a named sub-object.
         ///
         /// A null slot is written with the same `absent` marker a missing parameter
@@ -657,6 +714,37 @@ namespace BluePrinceAPI
                 { var q = v.Cast<FsmQuaternion>().Value; j.Num("x", q.x); j.Num("y", q.y); j.Num("z", q.z); j.Num("w", q.w); break; }
                 case "FsmRect":
                 { var r = v.Cast<FsmRect>().Value; j.Num("x", r.x); j.Num("y", r.y); j.Num("w", r.width); j.Num("h", r.height); break; }
+
+                // Same keys the PARAMETER encoding uses for these types, so the importer
+                // can rebuild a variable through exactly the same builders instead of a
+                // parallel set that would drift.
+                case "FsmEnum":
+                {
+                    var e = v.Cast<FsmEnum>();
+                    j.Str("enumType", e.EnumType?.FullName);
+                    j.Str("value", e.Value == null ? null : e.Value.ToString());
+                    break;
+                }
+                case "FsmArray":
+                {
+                    // A VARIABLE holds values rather than referencing one, so this is the
+                    // unbound array path - and 216 of these exist, which is what makes it
+                    // exercised rather than speculative.
+                    var fa = v.Cast<FsmArray>();
+                    j.Str("elementType", fa.ElementType.ToString());
+                    j.Str("objectTypeName", fa.ObjectTypeName);
+                    j.Arr("items");
+                    var vals = fa.Values;
+                    for (var i = 0; vals != null && i < vals.Length; i++)
+                    {
+                        j.Obj();
+                        WriteArrayElement(j, fa.ElementType, vals[i], owner);
+                        j.EndObj();
+                    }
+                    j.EndArr();
+                    break;
+                }
+
                 default:
                     j.Str("unsupported", typeName);
                     break;

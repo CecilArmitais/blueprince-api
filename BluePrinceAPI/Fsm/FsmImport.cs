@@ -528,6 +528,38 @@ namespace BluePrinceAPI
             return built?.TryCast<T>();
         }
 
+        /// <summary>One element of an unbound FsmArray, rebuilt by the array's element type.</summary>
+        private static Il2CppSystem.Object BuildArrayElement(VariableType type, JsonElement el,
+                                                             Transform owner, string label,
+                                                             FsmImportResult result)
+        {
+            if (IsAbsent(el)) return null;
+
+            switch (type)
+            {
+                case VariableType.Int:    return Int(el, "value");
+                case VariableType.Float:  return Flt(el, "value");
+                case VariableType.Bool:   return Flag(el, "value");
+                case VariableType.String: return Text(el, "value");
+
+                case VariableType.GameObject:
+                case VariableType.Object:
+                case VariableType.Material:
+                case VariableType.Texture:
+                {
+                    var encoded = Text(el, "ref");
+                    if (encoded == null) return null;
+                    if (FsmRef.TryResolve(encoded, owner, out var o, out var problem)) return o;
+                    result.Problems.Add($"{label}: {problem}");
+                    return null;
+                }
+
+                default:
+                    result.Problems.Add($"{label}: array element type {type} is not supported");
+                    return null;
+            }
+        }
+
         /// <summary>
         /// An FsmTemplate asset by name.
         ///
@@ -577,11 +609,23 @@ namespace BluePrinceAPI
                     var ev = fsm.FindEvent(evName) ?? FsmEvent.GetFsmEvent(evName);
                     if (ev != null) tr.FsmEvent = ev;
 
-                    // Reported, not refused: an FSM may legitimately be imported
-                    // before the state it points at exists, and CopyAllStates showed
-                    // that judging each transition in isolation is wrong.
+                    // A NOTE, not a problem - the comment here always said "reported, not
+                    // refused" while the code added to Problems, and Ok is
+                    // Problems.Count == 0, so it refused.
+                    //
+                    // The game itself ships dangling transitions: 1774 of 113533 point at
+                    // a state that does not exist, across 1472 of 12049 FSMs. Their
+                    // toFsmState is null, so PlayMaker never resolved them either and
+                    // simply never takes them. Refusing was STRICTER THAN THE RUNTIME and
+                    // made 12% of the game unimportable over content that works.
+                    //
+                    // The transition is kept with its ToState string intact, so the copy
+                    // dangles exactly where the source dangles. Fidelity to the source
+                    // includes its defects.
                     if (!string.IsNullOrEmpty(toState) && !fsm.HasState(toState))
-                        result.Problems.Add($"transition on '{evName}' targets missing state '{toState}'");
+                        result.Notes.Add(
+                            $"transition on '{evName}' targets missing state '{toState}' - "
+                            + "kept as-is; the source dangles here too");
 
                     list.Add(tr);
                 }
@@ -626,6 +670,41 @@ namespace BluePrinceAPI
                     else result.Problems.Add($"variable '{name}': {problem}");
                     made = x; break;
                 }
+                // ── the object-ish and composite variable types ──────────────
+                // 661 FSMs - 5% - could not import because of one of these. They were
+                // missed by censusing action PARAMETERS and treating that as coverage
+                // for VARIABLES: a different population reached through a different
+                // switch. FsmTexture alone appears in 368 FSMs.
+                //
+                // Rebuilt through BuildValue rather than by hand, because these types ARE
+                // the same wrapper classes a parameter uses, and the exporter writes them
+                // with the same keys. A parallel set of builders here would drift from
+                // the parameter ones exactly as the two `template` paths began to.
+                case "FsmObject":
+                case "FsmMaterial":
+                case "FsmTexture":
+                case "FsmEnum":
+                case "FsmArray":
+                {
+                    var kind = type == "FsmObject"   ? FsmParamKind.FsmObject
+                             : type == "FsmMaterial" ? FsmParamKind.FsmMaterial
+                             : type == "FsmTexture"  ? FsmParamKind.FsmTexture
+                             : type == "FsmEnum"     ? FsmParamKind.FsmEnum
+                                                     : FsmParamKind.FsmArray;
+
+                    var built = BuildValue(kind, null, v, owner, $"variable '{name}'", result);
+                    made = built?.TryCast<NamedVariable>();
+                    if (made == null)
+                    {
+                        result.Problems.Add($"variable '{name}': could not rebuild as {type}");
+                        return;
+                    }
+                    // BuildValue names the wrapper from a "var" key, which a variable's
+                    // own value does not have - so the name is applied here.
+                    made.Name = name;
+                    break;
+                }
+
                 default:
                     result.Problems.Add($"variable '{name}': unsupported type '{type}'");
                     return;
@@ -868,6 +947,60 @@ namespace BluePrinceAPI
                     return new Quaternion(Flt(spec, "x"), Flt(spec, "y"), Flt(spec, "z"), Flt(spec, "w")).BoxIl2CppObject();
                 case FsmParamKind.RawRect:
                     return new Rect(Flt(spec, "x"), Flt(spec, "y"), Flt(spec, "w"), Flt(spec, "h")).BoxIl2CppObject();
+
+                // ── FsmArray: the last kind with no import case ──────────────
+                // All 307 in this game are BOUND, and a bound wrapper is a REFERENCE -
+                // nothing to rebuild but the name. That alone unblocks every measured
+                // FsmArray; the literal path below has no subject in this game and is
+                // written so the format has no hole rather than because anything needs it.
+                case FsmParamKind.FsmArray:
+                {
+                    var x = new FsmArray(boundTo ?? "");
+                    if (boundTo != null) return x;
+
+                    var etName = Text(spec, "elementType");
+                    if (!string.IsNullOrEmpty(etName))
+                    {
+                        var etType = FsmRef.FindType("HutongGames.PlayMaker.VariableType");
+                        if (etType != null)
+                        {
+                            try { x.ElementType = Il2CppSystem.Enum.Parse(etType, etName)
+                                                     .Unbox<VariableType>(); }
+                            catch (System.Exception)
+                            { result.Notes.Add($"{label}: unknown elementType '{etName}'"); }
+                        }
+                    }
+
+                    var objTypeName = Text(spec, "objectTypeName");
+                    if (!string.IsNullOrEmpty(objTypeName))
+                    {
+                        var ot = FsmRef.FindType(objTypeName);
+                        if (ot != null) x.ObjectType = ot;
+                    }
+
+                    if (spec.TryGetProperty("items", out var itemsEl)
+                        && itemsEl.ValueKind == JsonValueKind.Array)
+                    {
+                        var built = new List<Il2CppSystem.Object>();
+                        var index = 0;
+                        foreach (var item in itemsEl.EnumerateArray())
+                        {
+                            built.Add(BuildArrayElement(x.ElementType, item, owner,
+                                                        $"{label}[{index}]", result));
+                            index++;
+                        }
+                        var arr = new Il2CppInterop.Runtime.InteropTypes.Arrays
+                                      .Il2CppReferenceArray<Il2CppSystem.Object>(built.Count);
+                        for (var i = 0; i < built.Count; i++) arr[i] = built[i];
+                        x.Values = arr;
+
+                        // Values is the runtime view; the typed parallel arrays are what
+                        // serializes. SaveChanges is what reconciles them, and skipping it
+                        // leaves an array that reads correctly now and is empty later.
+                        x.SaveChanges();
+                    }
+                    return x;
+                }
 
                 // ── FsmProperty: the largest blocker, 1955 FSMs ──────────────
                 // Rebuilt through BuildValue for every nested slot, so the wrappers here
