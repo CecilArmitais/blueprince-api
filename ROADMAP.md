@@ -372,6 +372,19 @@ A `BpItem` marker therefore maps cleanly onto a `<ITEM> SPWN` transform plus a
 `PmtSpawn` in generated FSM JSON, with no `copyTo` needed — the item is bound to the
 pool, never copied, and the marker is the author's own object.
 
+> **ITEM SPAWNING WORKS FROM A CUSTOM ROOM — verified in game 2026-08-02.** One FSM
+> on `example_room`'s root, three states, one `PmtSpawn`. Drafted twice: the FSM
+> reached its terminal state both times, a `KEY A(Clone)` appeared at the room's exact
+> world position, and the second one ended up parented under
+> `FPSController - Prince/FirstPersonCharacter` after pickup — the player's own carry
+> hierarchy confirming a real item, independently of anything the FSM reports.
+>
+> No C#, no root-FSM copy, no `Room Pickups` proxy. The recipe and the measurements are
+> in [`item-spawning.md`](../../Documents/UnityExplorerClaude/games/blue-prince/item-spawning.md).
+>
+> What remains is authoring ergonomics — a `BpItem` marker in the exporter that becomes
+> a generated `PmtSpawn` — not capability.
+
 **That last question is now answered, and it is not a blocker.**
 `__SYSTEM/THE DRAFT/PLAN MANAGEMENT`, state `Map Update Code`, sends `Begin` to the
 GameObject in its `CurrentRoomPrefab` variable - *the room it just placed*. Not a
