@@ -282,24 +282,54 @@ namespace BluePrinceAPI
         private static void ApplyParam(FsmStateAction action, FsmParam field, JsonElement spec,
                                        Transform owner, string typeName, FsmImportResult result)
         {
-            // Arrays and the rare composites are not rebuilt yet. Reported, so a
-            // partially-supported import fails loudly rather than producing an FSM
-            // that is quietly missing a branch.
+            var label = $"{typeName}.{field.Name}";
+
+            // ── arrays ────────────────────────────────────────────────────────
+            // Element type comes from the FIELD, not from the JSON: an
+            // Il2CppReferenceArray is strongly typed, and building FsmFloat[] as
+            // FsmVar[] would fail at assignment rather than at the element that is
+            // actually wrong.
             if (field.IsArray)
             {
-                result.Problems.Add($"{typeName}.{field.Name}: array parameters not yet rebuilt");
+                if (!spec.TryGetProperty("items", out var items)
+                    || items.ValueKind != JsonValueKind.Array)
+                {
+                    result.Problems.Add($"{label}: array parameter has no 'items'");
+                    return;
+                }
+
+                var elementType = field.Field.FieldType.GetElementType();
+                if (elementType == null)
+                {
+                    result.Problems.Add($"{label}: cannot determine array element type");
+                    return;
+                }
+
+                var count = items.GetArrayLength();
+                var arr = Il2CppSystem.Array.CreateInstance(elementType, count);
+                var index = 0;
+                foreach (var item in items.EnumerateArray())
+                {
+                    var element = BuildValue(field.Kind, item, owner, $"{label}[{index}]", result);
+                    if (element != null) arr.SetValue(element, index);
+                    index++;
+                }
+
+                if (!FsmReflect.TryWriteRaw(action, field, arr, out var arrFailure))
+                    result.Problems.Add($"{label}: {arrFailure}");
                 return;
             }
 
-            var value = BuildWrapper(field, spec, owner, typeName, result);
+            var value = BuildValue(field.Kind, spec, owner, label, result);
             if (value == null) return;
 
             if (!FsmReflect.TryWriteRaw(action, field, value, out var failure))
-                result.Problems.Add($"{typeName}.{field.Name}: {failure}");
+                result.Problems.Add($"{label}: {failure}");
         }
 
-        private static Il2CppSystem.Object BuildWrapper(FsmParam field, JsonElement spec, Transform owner,
-                                                        string typeName, FsmImportResult result)
+        private static Il2CppSystem.Object BuildValue(FsmParamKind kind, JsonElement spec,
+                                                            Transform owner, string label,
+                                                            FsmImportResult result)
         {
             // A "var" key means this parameter REFERENCES an FSM variable. It must be
             // rebuilt as a reference, not as whatever value that variable currently
@@ -307,7 +337,7 @@ namespace BluePrinceAPI
             // freeze a fifth of the machine.
             var boundTo = Text(spec, "var");
 
-            switch (field.Kind)
+            switch (kind)
             {
                 case FsmParamKind.FsmInt:
                 { var x = new FsmInt(boundTo ?? ""); if (boundTo == null) x.Value = Int(spec, "value"); return x; }
@@ -333,13 +363,8 @@ namespace BluePrinceAPI
                     var x = new FsmGameObject(boundTo ?? "");
                     if (boundTo != null) return x;          // a reference, not a value
 
-                    var encoded = Text(spec, "ref");
-                    if (encoded == null) return x;          // legitimately unset
-
-                    if (FsmRef.TryResolve(encoded, owner, out var o, out var problem))
+                    if (TryResolveRef(spec, owner, label, result, out var o))
                         x.Value = o == null ? null : o.TryCast<GameObject>();
-                    else
-                        result.Problems.Add($"{typeName}.{field.Name}: {problem}");
                     return x;
                 }
 
@@ -354,10 +379,276 @@ namespace BluePrinceAPI
                 case FsmParamKind.RawFloat:  return Flt(spec, "value");
                 case FsmParamKind.RawString: return (Il2CppSystem.String)(Text(spec, "value") ?? "");
 
-                default:
-                    result.Problems.Add(
-                        $"{typeName}.{field.Name}: rebuilding {field.Kind} is not implemented");
+                // ── composites ───────────────────────────────────────────────
+                // Not exotic despite the band: FsmOwnerDefault is 46 fields on one
+                // rig and FsmEventTarget carries every SendEvent target in the game.
+                case FsmParamKind.FsmOwnerDefault:
+                    return BuildOwnerDefault(spec, owner, label, result);
+
+                case FsmParamKind.FsmEventTarget:
+                {
+                    var t = new FsmEventTarget();
+                    var targetName = Text(spec, "target");
+                    if (ParseEnum("HutongGames.PlayMaker.FsmEventTarget+EventTarget",
+                                  targetName, out var targetVal, out var enumProblem))
+                        t.target = (FsmEventTarget.EventTarget)targetVal;
+                    else if (targetName != null)
+                        result.Problems.Add($"{label}.target: {enumProblem}");
+
+                    var excl = new FsmBool(""); excl.Value = Flag(spec, "excludeSelf");
+                    t.excludeSelf = excl;
+                    var kids = new FsmBool(""); kids.Value = Flag(spec, "sendToChildren");
+                    t.sendToChildren = kids;
+                    var fn = new FsmString(""); fn.Value = Text(spec, "fsmName");
+                    t.fsmName = fn;
+
+                    if (spec.TryGetProperty("gameObject", out var goSpec)
+                        && goSpec.ValueKind == JsonValueKind.Object)
+                    {
+                        var nested = BuildOwnerDefault(goSpec, owner, label + ".gameObject", result);
+                        t.gameObject = nested?.TryCast<FsmOwnerDefault>();
+                    }
+
+                    var compRef = Text(spec, "fsmComponent");
+                    if (compRef != null)
+                    {
+                        if (FsmRef.TryResolveComponent(compRef, owner, out var comp, out var compProblem))
+                            t.fsmComponent = comp;
+                        else
+                            result.Problems.Add($"{label}.fsmComponent: {compProblem}");
+                    }
+                    return t;
+                }
+
+                case FsmParamKind.FsmVar:
+                {
+                    // A tagged union with every slot present. All of them are written
+                    // back rather than trusting objectType to say which is live -
+                    // the exporter emits all of them, so anything less would not
+                    // round-trip byte-identically.
+                    var fv = new FsmVar();
+                    fv.variableName = Text(spec, "variableName");
+                    fv.objectType   = Text(spec, "objectType");
+                    fv.useVariable  = Flag(spec, "useVariable");
+                    fv.floatValue   = Flt(spec, "float");
+                    fv.intValue     = Int(spec, "int");
+                    fv.boolValue    = Flag(spec, "bool");
+                    fv.stringValue  = Text(spec, "string");
+                    fv.vector4Value = new Vector4(Flt(spec, "x"), Flt(spec, "y"),
+                                                  Flt(spec, "z"), Flt(spec, "w"));
+
+                    // objectRef carries its own copy instruction under a distinct key,
+                    // because an FsmVar already uses "ref"-free naming for its slots.
+                    var objRef = Text(spec, "objectRef");
+                    if (objRef != null)
+                    {
+                        if (FsmRef.TryResolve(objRef, owner, out var o, out var refProblem))
+                        {
+                            var objCopyTo = Text(spec, "objectCopyTo");
+                            if (objCopyTo != null && o != null)
+                            {
+                                if (TryWalkRelative(owner, objCopyTo, out var dest, out var wp))
+                                {
+                                    var existing = dest.Find(o.name);
+                                    if (existing != null) o = existing.gameObject;
+                                    else
+                                    {
+                                        var name = o.name;
+                                        var clone = Object.Instantiate(o);
+                                        clone.name = name;
+                                        var ct = clone.TryCast<GameObject>()?.transform;
+                                        if (ct != null) ct.SetParent(dest, false);
+                                        o = clone;
+                                    }
+                                }
+                                else result.Problems.Add($"{label}.objectCopyTo '{objCopyTo}' - {wp}");
+                            }
+                            fv.objectReference = o;
+                        }
+                        else
+                            result.Problems.Add($"{label}.objectRef: {refProblem}");
+                    }
+                    return fv;
+                }
+
+                // ── other object-reference wrappers ──────────────────────────
+                case FsmParamKind.FsmObject:
+                case FsmParamKind.FsmMaterial:
+                case FsmParamKind.FsmTexture:
+                {
+                    var encoded = Text(spec, "ref");
+                    if (encoded != null
+                        && !FsmRef.TryResolve(encoded, owner, out _, out var objProblem))
+                        result.Problems.Add($"{label}: {objProblem}");
+                    // The wrapper types differ but all carry a UnityEngine.Object;
+                    // rebuilding them needs a typed constructor per kind, which no
+                    // measured FSM has required yet. Reported so it cannot pass
+                    // silently if one ever does.
+                    result.Problems.Add($"{label}: rebuilding {kind} is not implemented");
                     return null;
+                }
+
+                default:
+                    result.Problems.Add($"{label}: rebuilding {kind} is not implemented");
+                    return null;
+            }
+        }
+
+        /// <summary>
+        /// Resolve a reference, and honour its copyTo instruction if it has one.
+        ///
+        /// BIND (copyTo null) is the default and the safe one: the reference points at
+        /// the object it always pointed at. Correct for pooled prefabs, scene
+        /// singletons, and anything shared - and because it is what you get by NOT
+        /// thinking about it, a KEY A prefab is never accidentally duplicated.
+        ///
+        /// COPY (copyTo set) is what porting an FSM into a new room actually needs:
+        /// bring the author's marker along as an independent object under the new
+        /// host, so editing it cannot reach back into the room it came from.
+        ///
+        /// Idempotent. Re-importing the same JSON onto the same host binds to the
+        /// existing copy rather than making a second one - otherwise a re-import
+        /// silently doubles every copied object.
+        /// </summary>
+        private static bool TryResolveRef(JsonElement spec, Transform owner, string label,
+                                          FsmImportResult result, out Object resolved)
+        {
+            resolved = null;
+
+            var encoded = Text(spec, "ref");
+            if (encoded == null) return true;                 // legitimately unset
+
+            if (!FsmRef.TryResolve(encoded, owner, out resolved, out var problem))
+            {
+                result.Problems.Add($"{label}: {problem}");
+                return false;
+            }
+            if (resolved == null) return true;
+
+            var copyTo = Text(spec, "copyTo");
+            if (copyTo == null) return true;                  // bind, do not copy
+
+            if (!TryWalkRelative(owner, copyTo, out var destination, out var walkProblem))
+            {
+                // Deliberately NOT creating the missing hierarchy. Manufacturing
+                // objects an author only implied is a much bigger commitment than
+                // refusing, and this importer already tears down rather than shipping
+                // something half-built.
+                result.Problems.Add($"{label}: copyTo '{copyTo}' - {walkProblem}");
+                return false;
+            }
+
+            var sourceName = resolved.name;
+            var existing = destination.Find(sourceName);
+            if (existing != null) { resolved = existing.gameObject; return true; }
+
+            var clone = Object.Instantiate(resolved);
+            clone.name = sourceName;                          // Instantiate appends "(Clone)"
+            var cloneTransform = clone.TryCast<GameObject>()?.transform;
+            if (cloneTransform == null)
+            {
+                result.Problems.Add($"{label}: copyTo target is not a GameObject");
+                return false;
+            }
+            cloneTransform.SetParent(destination, false);
+            resolved = clone;
+            return true;
+        }
+
+        /// <summary>
+        /// Walk a path relative to the FSM's owner, supporting ".." to go up.
+        ///
+        /// Written by hand rather than via Transform.Find, which is not documented to
+        /// understand ".." - and the whole point of this field is jogging up out of a
+        /// door and back down into the room's lighting, which needs it. An empty path
+        /// means the owner itself.
+        /// </summary>
+        private static bool TryWalkRelative(Transform owner, string path,
+                                            out Transform destination, out string problem)
+        {
+            destination = owner;
+            problem = null;
+            if (owner == null) { problem = "no owner to walk from"; return false; }
+            if (string.IsNullOrEmpty(path)) return true;
+
+            var parts = path.Split('/');
+            for (var i = 0; i < parts.Length; i++)
+            {
+                var part = parts[i];
+                if (part.Length == 0 || part == ".") continue;
+
+                if (part == "..")
+                {
+                    if (destination.parent == null)
+                    { problem = $"'..' past the root at segment {i}"; return false; }
+                    destination = destination.parent;
+                    continue;
+                }
+
+                var next = destination.Find(part);
+                if (next == null)
+                { problem = $"no child '{part}' under '{destination.name}'"; return false; }
+                destination = next;
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// Rebuild an FsmOwnerDefault: an owner-option plus an FsmGameObject that may
+        /// itself be a literal or a variable reference.
+        ///
+        /// Shared, because FsmEventTarget nests one - wrappers containing wrappers is
+        /// a real shape in this data, not a theoretical one.
+        /// </summary>
+        private static Il2CppSystem.Object BuildOwnerDefault(JsonElement spec, Transform owner,
+                                                             string label, FsmImportResult result)
+        {
+            var od = new FsmOwnerDefault();
+
+            var optionName = Text(spec, "ownerOption");
+            if (ParseEnum("HutongGames.PlayMaker.OwnerDefaultOption", optionName,
+                          out var optionVal, out var problem))
+                od.OwnerOption = (OwnerDefaultOption)optionVal;
+            else if (optionName != null)
+                result.Problems.Add($"{label}.ownerOption: {problem}");
+
+            var bound = Text(spec, "var");
+            var go = new FsmGameObject(bound ?? "");
+            if (bound == null && TryResolveRef(spec, owner, label, result, out var o))
+                go.Value = o == null ? null : o.TryCast<GameObject>();
+            od.GameObject = go;
+            return od;
+        }
+
+        /// <summary>
+        /// An enum's integer value from its name.
+        ///
+        /// Enum.Parse rather than a hardcoded map: both enums were measured
+        /// (UseOwner=0/SpecifyGameObject=1; Self=0 through SubFSMs=6) and their
+        /// values happen to follow declaration order, but hardcoding that would
+        /// break silently if PlayMaker ever inserted a member. The measurement was
+        /// worth doing precisely because the ordering could NOT be assumed.
+        /// </summary>
+        private static bool ParseEnum(string enumTypeName, string valueName,
+                                      out int value, out string problem)
+        {
+            value = 0;
+            problem = null;
+            if (string.IsNullOrEmpty(valueName)) { problem = "no value given"; return false; }
+
+            var type = ResolveType(enumTypeName);
+            if (type == null) { problem = $"enum type '{enumTypeName}' not found"; return false; }
+
+            try
+            {
+                var parsed = Il2CppSystem.Enum.Parse(type, valueName);
+                value = Il2CppSystem.Convert.ToInt32(parsed);
+                return true;
+            }
+            catch (System.Exception e)
+            {
+                problem = $"'{valueName}' is not a member of {enumTypeName}: {e.Message}";
+                return false;
             }
         }
 

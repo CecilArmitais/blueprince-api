@@ -257,15 +257,15 @@ namespace BluePrinceAPI
                 }
 
                 case FsmParamKind.FsmGameObject:
-                    j.Str("ref", FsmRef.Encode(value.Cast<FsmGameObject>().Value, owner)); return;
+                    Ref(j, FsmRef.Encode(value.Cast<FsmGameObject>().Value, owner)); return;
                 case FsmParamKind.FsmObject:
-                    j.Str("ref", FsmRef.Encode(value.Cast<FsmObject>().Value, owner)); return;
+                    Ref(j, FsmRef.Encode(value.Cast<FsmObject>().Value, owner)); return;
                 case FsmParamKind.FsmMaterial:
-                    j.Str("ref", FsmRef.Encode(value.Cast<FsmMaterial>().Value, owner)); return;
+                    Ref(j, FsmRef.Encode(value.Cast<FsmMaterial>().Value, owner)); return;
                 case FsmParamKind.FsmTexture:
-                    j.Str("ref", FsmRef.Encode(value.Cast<FsmTexture>().Value, owner)); return;
+                    Ref(j, FsmRef.Encode(value.Cast<FsmTexture>().Value, owner)); return;
                 case FsmParamKind.RawUnityObject:
-                    j.Str("ref", FsmRef.Encode(value.TryCast<Object>(), owner)); return;
+                    Ref(j, FsmRef.Encode(value.TryCast<Object>(), owner)); return;
 
                 case FsmParamKind.FsmEvent:
                     j.Str("event", value.Cast<FsmEvent>().Name); return;
@@ -281,7 +281,7 @@ namespace BluePrinceAPI
                     if (o.GameObject != null && !string.IsNullOrEmpty(o.GameObject.Name))
                         j.Str("var", o.GameObject.Name);
                     else
-                        j.Str("ref", FsmRef.Encode(o.GameObject?.Value, owner));
+                        Ref(j, FsmRef.Encode(o.GameObject?.Value, owner));
                     return;
                 }
                 case FsmParamKind.FsmEventTarget:
@@ -363,6 +363,7 @@ namespace BluePrinceAPI
                     var v4 = fv.vector4Value;
                     j.Num("x", v4.x); j.Num("y", v4.y); j.Num("z", v4.z); j.Num("w", v4.w);
                     j.Str("objectRef", FsmRef.Encode(fv.objectReference, owner));
+                    j.Null("objectCopyTo");
                     return;
                 }
 
@@ -375,6 +376,28 @@ namespace BluePrinceAPI
                     j.Str("unsupported", value.GetIl2CppType().Name);
                     return;
             }
+        }
+
+
+        /// <summary>
+        /// Write a reference plus its copy instruction.
+        ///
+        /// copyTo is ALWAYS emitted, and always null from the exporter. It is
+        /// authoring intent - "when importing this, bring the target along as a copy
+        /// and parent it here, relative to the FSM's owner" - and nothing about the
+        /// live graph can tell us whether an author wants that. Emitting the key
+        /// anyway makes the field discoverable in a format people hand-edit, which is
+        /// worth more than the bytes.
+        ///
+        /// Note the consequence: an import that ACTS on a copyTo references different
+        /// objects than the source did, so its re-export will differ. That is correct
+        /// behaviour, not a round-trip regression - byte-identical is a property of
+        /// bind mode only.
+        /// </summary>
+        private static void Ref(Json j, string encoded)
+        {
+            j.Str("ref", encoded);
+            j.Null("copyTo");
         }
 
         /// <summary>An FSM variable's own value, reusing the parameter writer.</summary>

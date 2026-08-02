@@ -29,10 +29,9 @@ namespace BluePrinceAPI
     /// ── FORMAT ────────────────────────────────────────────────────────────
     ///
     ///   owner                     the FSM's own GameObject
-    ///   rel:A/B/C                 path relative to the owner
     ///   abs:Root/A/B              full scene path
     ///   pool:Pickup/KEY A         a prefab registered with a PathologicalGames pool
-    ///   asset:DeadEnd1            a non-scene object with no pool registration
+    ///   asset:Room/Path/DeadEnd1  a non-scene object, by FULL PATH, no pool entry
     ///   unresolved:&lt;reason&gt;       encodable identity not found - never silent
     ///
     /// The prefix IS the scheme, so an importer can dispatch on it and fail
@@ -79,13 +78,8 @@ namespace BluePrinceAPI
                 return "asset:" + AbsolutePath(transform);
             }
 
-            if (owner != null)
-            {
-                if (transform.GetInstanceID() == owner.GetInstanceID()) return "owner";
-
-                var relative = RelativePath(transform, owner);
-                if (relative != null) return "rel:" + relative;
-            }
+            if (owner != null && transform.GetInstanceID() == owner.GetInstanceID())
+                return "owner";
 
             return "abs:" + AbsolutePath(transform);
         }
@@ -149,26 +143,6 @@ namespace BluePrinceAPI
                 go = c == null ? null : c.gameObject;
             }
             return go != null && go.scene.IsValid();
-        }
-
-        /// <summary>Path from owner down to target, or null if not a descendant.</summary>
-        private static string RelativePath(Transform target, Transform owner)
-        {
-            var parts = new List<string>();
-            var node = target;
-            var depth = 0;
-            while (node != null && depth < 32)
-            {
-                if (node.GetInstanceID() == owner.GetInstanceID())
-                {
-                    parts.Reverse();
-                    return string.Join("/", parts.ToArray());
-                }
-                parts.Add(node.name);
-                node = node.parent;
-                depth++;
-            }
-            return null;
         }
 
         private static string AbsolutePath(Transform target)
@@ -269,15 +243,6 @@ namespace BluePrinceAPI
 
             switch (scheme)
             {
-                case "rel":
-                {
-                    if (owner == null) { problem = "scheme 'rel' but no owner supplied"; return false; }
-                    var found = owner.Find(id);
-                    if (found == null) { problem = $"no child '{id}' under '{owner.name}'"; return false; }
-                    result = found.gameObject;
-                    return true;
-                }
-
                 case "abs":
                 {
                     var found = FindByAbsolutePath(id);
@@ -303,14 +268,19 @@ namespace BluePrinceAPI
 
                 case "asset":
                 {
-                    var matches = FindAssetsByName(id);
-                    if (matches.Count == 0) { problem = $"no asset named '{id}'"; return false; }
+                    var matches = FindAssetsByPath(id);
+                    if (matches.Count == 0)
+                    {
+                        problem = $"no asset at path '{id}'";
+                        return false;
+                    }
                     if (matches.Count > 1)
                     {
-                        // Reported, not silently first-wins. Encode has no better
-                        // identity for a non-pooled asset, so ambiguity here is a
-                        // real limit of the format rather than a bug to paper over.
-                        problem = $"{matches.Count} assets named '{id}'; cannot choose";
+                        // Refused, never first-wins. Two objects at the same full path
+                        // means the format genuinely cannot tell them apart, and
+                        // picking one would produce an FSM wired to a plausible wrong
+                        // object - which nothing downstream would catch.
+                        problem = $"{matches.Count} assets share the path '{id}'; cannot choose";
                         return false;
                     }
                     result = matches[0].gameObject;
@@ -319,6 +289,51 @@ namespace BluePrinceAPI
             }
 
             problem = $"unknown scheme '{scheme}'";
+            return false;
+        }
+
+        /// <summary>
+        /// Resolve a component reference of the form
+        /// <c>&lt;objectRef&gt;#&lt;fsmName&gt;#&lt;ordinal&gt;</c>.
+        ///
+        /// The ordinal disambiguates the 0.12% of objects carrying two FSMs with the
+        /// same name - always the PlayMaker default 'FSM'. Split from the RIGHT,
+        /// because the object reference itself contains ':' and '/' and may contain
+        /// almost anything else; only '#' is reserved.
+        /// </summary>
+        public static bool TryResolveComponent(string encoded, Transform owner,
+                                               out PlayMakerFSM result, out string problem)
+        {
+            result = null;
+            problem = null;
+            if (string.IsNullOrEmpty(encoded)) return true;      // legitimately unset
+
+            var lastHash = encoded.LastIndexOf('#');
+            if (lastHash < 0) { problem = $"no ordinal in component ref '{encoded}'"; return false; }
+            var prevHash = encoded.LastIndexOf('#', lastHash - 1);
+            if (prevHash < 0) { problem = $"no fsm name in component ref '{encoded}'"; return false; }
+
+            var objectRef = encoded.Substring(0, prevHash);
+            var fsmName   = encoded.Substring(prevHash + 1, lastHash - prevHash - 1);
+            if (!int.TryParse(encoded.Substring(lastHash + 1), out var ordinal))
+            { problem = $"bad ordinal in '{encoded}'"; return false; }
+
+            if (!TryResolve(objectRef, owner, out var obj, out problem)) return false;
+            if (obj == null) return true;                         // object itself unset
+
+            var t = obj.TryCast<GameObject>()?.transform ?? obj.TryCast<Component>()?.transform;
+            if (t == null) { problem = $"'{objectRef}' has no transform"; return false; }
+
+            var candidates = t.GetComponents<PlayMakerFSM>();
+            var seen = 0;
+            for (var i = 0; i < candidates.Length; i++)
+            {
+                if (candidates[i] == null || candidates[i].FsmName != fsmName) continue;
+                if (seen == ordinal) { result = candidates[i]; return true; }
+                seen++;
+            }
+
+            problem = $"no FSM '{fsmName}' #{ordinal} on '{objectRef}' ({seen} with that name)";
             return false;
         }
 
@@ -359,19 +374,35 @@ namespace BluePrinceAPI
         /// right outcome - but refusing to even look would turn a recoverable file
         /// into an unreadable one.
         /// </summary>
-        private static List<Transform> FindAssetsByName(string identity)
+        /// <summary>
+        /// Assets whose FULL PATH equals this identity. Exact matching only.
+        ///
+        /// There is deliberately NO leaf-name fallback. An earlier version matched by
+        /// leaf when the identity contained no slash, meaning to support JSON written
+        /// before paths were encoded - and that guess is what made
+        /// 'DETECTOR SHOVEL' (a prefab ROOT, whose full path IS just its name) collide
+        /// with Workshop/_GAMEPLAY/.../DETECTOR SHOVEL. The identity was precise; the
+        /// fallback threw the precision away.
+        ///
+        /// A fallback that resolves the WRONG object is worse than no resolution: the
+        /// import succeeds and the FSM points somewhere plausible. Better to refuse
+        /// and say so.
+        ///
+        /// The leaf comparison below is a cheap prefilter, not a fallback - it avoids
+        /// building a path string for every one of ~143k transforms.
+        /// </summary>
+        private static List<Transform> FindAssetsByPath(string path)
         {
             var hits = new List<Transform>();
-            var isPath = identity.IndexOf('/') >= 0;
-            var leaf = isPath ? identity.Substring(identity.LastIndexOf('/') + 1) : identity;
+            var leaf = path.Substring(path.LastIndexOf('/') + 1);
 
             var all = Resources.FindObjectsOfTypeAll<Transform>();
             for (var i = 0; i < all.Length; i++)
             {
                 var t = all[i];
-                if (t == null || t.name != leaf) continue;
+                if (t == null || t.name != leaf) continue;    // prefilter
                 if (t.gameObject.scene.IsValid()) continue;   // assets only
-                if (isPath && AbsolutePath(t) != identity) continue;
+                if (AbsolutePath(t) != path) continue;        // exact, or nothing
                 hits.Add(t);
             }
             return hits;
