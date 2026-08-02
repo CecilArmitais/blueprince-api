@@ -65,17 +65,7 @@ namespace BluePrinceAPI
             j.Str("startState", fsm.StartState);
             j.Str("description", fsm.description);
 
-            // Informational ONLY. The importer deliberately never re-links a template:
-            // assigning one hands the graph back to it on the next Init and discards
-            // everything this document says. Recorded because a format that cannot
-            // state a difference cannot round-trip it.
-            FsmTemplate template = null;
-            if (component != null)
-            {
-                try { template = component.FsmTemplate; }
-                catch (System.Exception) { template = null; }
-            }
-            j.Str("template", template == null ? null : template.name);
+            WriteComponent(j, component);
 
             WriteSettings(j, fsm);
             WriteEvents(j, fsm);
@@ -85,6 +75,43 @@ namespace BluePrinceAPI
 
             j.EndObj();
             return j.ToString();
+        }
+
+        // ── the COMPONENT tier ───────────────────────────────────────────────
+        //
+        // A tier, not an exception. `template` was first bolted on as a single top-level
+        // key next to the graph's own fields, which conflated two objects in one
+        // namespace and - worse - meant nobody asked what ELSE lives on the component.
+        // The answer was `enabled`: inherited from Behaviour, so it never appeared in a
+        // dump of members DECLARED on PlayMakerFSM, and set false on 113 components in
+        // this game. A disabled FSM does not run, and import creates components with
+        // AddComponent, which is enabled by default - so every one of those would have
+        // come back running.
+        //
+        // Everything else on PlayMakerFSM is the graph itself or runtime state:
+        // `eventHandlerComponentsAdded`, and the OnReset/OnValidated/addEventHandlers
+        // delegates.
+        private static void WriteComponent(Json j, PlayMakerFSM component)
+        {
+            FsmTemplate template = null;
+            if (component != null)
+            {
+                try { template = component.FsmTemplate; }
+                catch (System.Exception) { template = null; }
+            }
+
+            j.Obj("component");
+
+            // An Fsm-only export has no component to read, so it records the state a
+            // rebuilt one will have rather than inventing a claim about a source.
+            j.Bool("enabled", component == null || component.enabled);
+
+            // Informational ONLY. The importer deliberately never re-links a template:
+            // assigning one hands the graph back to it on the next Init and discards
+            // everything this document says. Recorded because a format that cannot
+            // state a difference cannot round-trip it.
+            j.Str("template", template == null ? null : template.name);
+            j.EndObj();
         }
 
         // ── FSM-level settings ───────────────────────────────────────────────

@@ -223,6 +223,82 @@ value read live, not merely by document bytes.
 > import takes the element type - but no measured content exercises one, and
 > `IgnoreEvents+EventType[]` exists. Recorded rather than claimed.
 
+### The COMPONENT tier - and how a one-field exception hid a defect
+
+`template` first went in as a flat top-level key beside the graph's own fields. That was
+an exception, not a tier, and it conflated two objects in one namespace. The real cost
+was not tidiness: bolting on one field meant nobody asked what ELSE lives on the
+component.
+
+The answer was **`enabled`**. It is inherited from `Behaviour`, so a dump filtered to
+members DECLARED on `PlayMakerFSM` never showed it - the same filtered-sample mistake
+that produced the RawEnum, asset-reference and trigger-flag gaps. **113 components in
+this game ship disabled**, and import creates them with `AddComponent`, which is enabled.
+Every one would have come back RUNNING.
+
+```json
+"component": { "enabled": true, "template": "doorfsm-new" }
+```
+
+`enabled` is applied LAST in `Populate`, after actions are installed and saved -
+disabling earlier would mean building the rest of the FSM on an already-off component.
+The `Fsm`-only overload records `true`, the state a rebuilt component will actually have,
+rather than inventing a claim about a source it never saw.
+
+The whole chain was then walked rather than asserted, and the tier is complete:
+
+| level | member | disposition |
+|---|---|---|
+| `PlayMakerFSM` | `fsm`, `fsmTemplate` | the document; **exported** |
+| | `eventHandlerComponentsAdded`, the three delegates | runtime / not serializable |
+| `MonoBehaviour` | `useGUILayout` | **inert** - see below |
+| `Behaviour` | `enabled` | **exported** |
+| `Component` | `tag`, and `Object.name` | passthroughs to the **GameObject**, which the caller owns |
+| `Object` | `hideFlags` | editor/serialization metadata; 0 of 12049 non-None |
+
+`useGUILayout` only affects a component that runs `OnGUI`, and **`PlayMakerFSM` declares
+no `OnGUI`** - only `Update`. It is inert by construction rather than merely unused here,
+so neither it nor `hideFlags` is carried.
+
+Verified with a disabled source as the positive control: `False -> False` preserved and
+byte-identical at 8925 bytes, against an enabled control that stays enabled.
+
+> **Byte-identity, third precondition.** A templated source re-exports with
+> `component.template: null`, because the copy genuinely has none. Shown to be the ONLY
+> difference on two subjects - Gift Shop door identical at 221032 and DeadEndFinder at
+> 3275 once that one value is normalised.
+
+### KNOWN INCOMPLETE: the trigger flags are set but nothing listens
+
+`Fsm.handleTriggerEnter` now round-trips. **That is not sufficient, and the earlier
+"PRESERVED" verdict was measuring the wrong thing.**
+
+`PlayMakerFSM` declares no `OnTriggerEnter` either. Unity messages reach PlayMaker through
+SEPARATE proxy components, and import creates only a `PlayMakerFSM`:
+
+```
+source host    PlayMakerFSM · PlayMakerTriggerEnter · PlayMakerTriggerExit
+imported host  PlayMakerFSM
+proxy present after import = False
+```
+
+So an imported trigger-driven FSM carries `handleTriggerEnter = true` and still never
+hears `OnTriggerEnter`. 1110 + 1021 FSMs remain effectively inert - now more quietly,
+because the flag looks right. Comparing the flag proved the write landed, not that it was
+connected to anything, which is exactly the caveat `bridge/NOTES.md` records.
+
+The fix is mechanical rather than another serialization tier. The six message proxies -
+`TriggerEnter`, `TriggerExit`, `TriggerStay`, `FixedUpdate`, `LateUpdate`, `MouseEvents` -
+all derive from `PlayMakerProxyBase` and are structurally IDENTICAL across 2764
+instances: one `TargetFSMs` list plus six delegate slots, no authored configuration, none
+disabled. So add-if-absent per true flag, with nothing to serialize and nothing another
+FSM on the same host could lose. (`PlayMakerGUI` has real configuration but there is
+exactly one, a global singleton, never a per-FSM proxy.)
+
+One unknown to settle when implementing: `TargetFSMs` is non-null on all 2764 instances,
+but it has not been shown to SELF-populate. If PlayMaker fills it, `AddComponent` is all
+that is needed; if the editor fills it, the importer must add the FSM to the list.
+
 ### Schema 2 - the audit's gaps closed
 
 Verified live 2026-08-02, every check carrying a positive control:

@@ -365,7 +365,9 @@ namespace BluePrinceAPI
             // The template is recorded, never re-linked. Assigning one would hand the
             // graph back to the template on the next Init and discard this document -
             // see the templated-FSM finding in FSM-SUPPORT.md.
-            var templateName = Text(root, "template");
+            var hasComponent = root.TryGetProperty("component", out var componentEl)
+                               && componentEl.ValueKind == JsonValueKind.Object;
+            var templateName = hasComponent ? Text(componentEl, "template") : null;
             if (!string.IsNullOrEmpty(templateName))
                 result.Notes.Add(
                     $"source FSM used template '{templateName}'; imported as a self-contained "
@@ -410,6 +412,15 @@ namespace BluePrinceAPI
             // No relink pass here: FsmCommit.Commit reloads every state it commits,
             // so the actions installed above are already the ones PlayMaker would
             // build, with bindings resolved and wiring set.
+
+            // ── 7. the component tier, LAST ──────────────────────────────
+            // Deliberately after the actions are installed and saved. `enabled` is what
+            // decides whether this FSM runs at all - 113 components in this game ship
+            // disabled - and AddComponent produces an ENABLED one, so a source that was
+            // off would otherwise come back running. Disabling earlier would mean
+            // building the rest of the FSM on an already-off component.
+            if (hasComponent)
+                component.enabled = Flag(componentEl, "enabled", component.enabled);
         }
 
         /// <summary>
