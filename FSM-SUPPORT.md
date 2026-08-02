@@ -98,19 +98,29 @@ collide — a live wrapper always writes a number or a bool — but **`FsmString
 and a format that cannot express a difference cannot round-trip it however careful the
 reader is. Fixing the reader alone would not have been enough.
 
-The importer reproduces both exactly, and **refuses** `"value": null` on a kind whose
-`Value` cannot be null, naming `absent` as the form the author wanted.
+The importer **refuses** `"value": null` on a kind whose `Value` cannot be null, naming
+`absent` as the form the author wanted, rather than silently reading it as `0`.
 
-> An earlier version of the importer *substituted a default* for a missing value
-> wrapper, on the grounds that a null wrapper NREs when PlayMaker reads `.Value` in
-> `OnEnter`. That was wrong: it made the round trip lossy in exactly the format people
-> author by hand, and it was inconsistent, preserving `FsmEvent` nulls while repairing
-> value nulls. A crash in the source is the source's defect to see. **Diagnose, do not
-> mutate** — the note now says the state will throw, instead of quietly making it not.
+What happens to each state on the way back in is decided by PlayMaker's loader, since
+every commit reloads (see below):
 
-Neither state occurs in this game — of 175083 live `FsmString`s none holds null, and no
-value wrapper is missing — so the encoding is precision bought ahead of need, on the
-principle that a format is the wrong place to be approximately right.
+| document says | after import |
+|---|---|
+| absent `FsmEvent` | **stays absent** — this is what real content relies on |
+| absent value wrapper | **materialised** to a default, with a note |
+| `"value": null` on a string | **stays null**, byte-identical |
+
+> Two superseded positions, kept because the reasoning matters. The importer first
+> *substituted a default* for a missing value wrapper on safety grounds, which was
+> wrong: silent mutation in the format people author by hand, and inconsistent between
+> events and values. It was then changed to *preserve* the null exactly — also wrong,
+> because it made hand-built actions permanently unlike loaded ones, which is what left
+> bound parameters dead. The rule that survived is neither: **always reload, and let
+> PlayMaker decide.** A committed FSM should be the one the engine would have built.
+
+Only the string case occurs in this game — of 175083 live `FsmString`s none holds null,
+and no value wrapper is missing — so the encoding is precision bought ahead of need, on
+the principle that a format is the wrong place to be approximately right.
 
 **Nook's round-trip baseline is now 79170 bytes**, up from 79130: its 40 absent
 markers each cost one byte more than the old form.
