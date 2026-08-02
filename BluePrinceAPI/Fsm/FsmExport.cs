@@ -345,13 +345,24 @@ namespace BluePrinceAPI
                     j.Num("x", r.x); j.Num("y", r.y); j.Num("w", r.width); j.Num("h", r.height); return;
                 }
                 case FsmParamKind.RawEnum:
-                    // Underlying type is assumed int, which every PlayMaker enum met
-                    // so far is. Recorded as an assumption: a byte- or long-backed
-                    // enum would round-trip wrongly, and the type name is emitted so
-                    // an importer can at least detect the mismatch.
+                {
+                    // NAME FIRST, number second. The name is the better identity: it
+                    // survives an enum gaining members, and it is what a person
+                    // authoring this by hand can actually read - `easeInOutCubic`
+                    // rather than 5. The number is emitted alongside as a fallback for
+                    // a value with no declared name.
+                    //
+                    // The read cannot use Unbox<int>(): il2cpp requires the boxed type
+                    // to BE Int32 and a boxed `Space` is not. See
+                    // FsmReflect.TryReadEnumInt.
                     j.Str("enumType", value.GetIl2CppType().FullName);
-                    j.Num("value", value.Unbox<int>());
+                    j.Str("name", value.ToString());
+                    if (FsmReflect.TryReadEnumInt(value, out var enumInt, out _))
+                        j.Num("value", enumInt);
+                    else
+                        j.Null("value");
                     return;
+                }
 
                 // ── FsmVar: 2953 fields, and I said it would be decoded ──────
                 // A tagged union with every slot present. objectType names which slot

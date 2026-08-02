@@ -186,6 +186,43 @@ place: it is the only way to tell those two apart.
 An authored document saying `"absent": true` on a value wrapper imports, gets a default,
 and says so in a note.
 
+### Enum parameters - a hole the acceptance subject could not see
+
+`RawEnum` was classified correctly from the start and never actually worked. Export did
+`value.Unbox<int>()`, which throws on a boxed il2cpp enum because the boxed type must BE
+`Int32` and a boxed `Space` is not; import had no `RawEnum` case at all.
+
+**4248 of 12147 FSMs could not be exported.** It went unnoticed because Phase 6 was
+accepted on Nook's rig round-tripping byte-identically - and that rig contains **no enum
+parameters at all**. One well-chosen subject read as complete coverage, which is the same
+mistake the classifier's own comment records from Phase 0: "a clean small sample reads
+exactly like complete coverage."
+
+Fixed both ways, and the format changed:
+
+```json
+{ "kind": "RawEnum", "enumType": "iTween+EaseType", "name": "easeInOutCubic", "value": 5 }
+```
+
+The **name is the primary identity** - readable for hand-authoring, and it survives an
+enum gaining members between game versions. The number is a fallback for values with no
+declared name. Import rebuilds against the FIELD's declared type, never the document's
+type name: the field is authoritative, and trusting a stale document would produce a
+wrong-typed value that writes without complaint.
+
+The read unboxes to the raw pointer rather than through the type check, and **verifies
+the underlying type is Int32** instead of assuming it - a byte-backed enum read as four
+bytes would take neighbouring memory for the value.
+
+Verified against the whole game, not one subject: **67 distinct enum types, 35166
+parameters, 0 read failures**. `Door Code` - 71 states, 241 actions - round-trips
+byte-identically at 211069 bytes, and its enum params match the originals by type AND
+value read live, not merely by document bytes.
+
+> **Untested: ARRAYS of enums.** The code handles them - export iterates elements,
+> import takes the element type - but no measured content exercises one, and
+> `IgnoreEvents+EventType[]` exists. Recorded rather than claimed.
+
 ### Known gaps, both small and both loud
 
 - `FsmObject` / `FsmMaterial` / `FsmTexture` **rebuild** on import. Each needs its own

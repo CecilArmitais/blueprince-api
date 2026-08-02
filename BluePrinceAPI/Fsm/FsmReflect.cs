@@ -201,6 +201,51 @@ namespace BluePrinceAPI
         /// agree - the caller gets a failure rather than a silent no-op, which is
         /// the failure mode this game produces by default.
         /// </summary>
+        /// <summary>
+        /// The integer behind a boxed IL2CPP enum.
+        ///
+        /// `Unbox&lt;int&gt;()` does NOT work: il2cpp requires the boxed type to BE
+        /// Int32, and a boxed `Space` is not, so it throws
+        /// "Can't cast object of type Space to type System.Int32". That threw on
+        /// export for every FSM carrying an enum - 4248 of 12147 in this game.
+        ///
+        /// Unboxing to the raw pointer and reading the payload sidesteps the type
+        /// check. Every enum measured here is Int32-backed (68 distinct types, 0
+        /// exceptions), so a 4-byte read is correct - and the underlying type is
+        /// checked rather than assumed, because a byte- or long-backed enum would
+        /// otherwise read neighbouring memory as if it were the value.
+        /// </summary>
+        public static bool TryReadEnumInt(Il2CppSystem.Object boxed, out int value, out string failure)
+        {
+            value = 0;
+            failure = null;
+            if (boxed == null) { failure = "boxed enum is null"; return false; }
+
+            var type = boxed.GetIl2CppType();
+            if (type == null || !type.IsEnum) { failure = "not an enum"; return false; }
+
+            string underlying;
+            try
+            {
+                var ut = Il2CppSystem.Enum.GetUnderlyingType(type);
+                underlying = ut == null ? null : ut.Name;
+            }
+            catch (System.Exception e) { failure = "cannot read underlying type: " + e.Message; return false; }
+
+            if (underlying != "Int32")
+            {
+                failure = $"enum '{type.FullName}' is backed by {underlying ?? "<unknown>"}, not Int32. " +
+                          "Reading it as 4 bytes would take neighbouring memory for the value, so it is " +
+                          "refused rather than guessed.";
+                return false;
+            }
+
+            var ptr = Il2CppInterop.Runtime.IL2CPP.il2cpp_object_unbox(boxed.Pointer);
+            if (ptr == System.IntPtr.Zero) { failure = "unbox produced a null pointer"; return false; }
+            value = System.Runtime.InteropServices.Marshal.ReadInt32(ptr);
+            return true;
+        }
+
         public static bool TryWriteRaw(Il2CppSystem.Object target, FsmParam param,
                                        Il2CppSystem.Object value, out string failure)
         {

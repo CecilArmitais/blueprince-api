@@ -581,7 +581,7 @@ namespace BluePrinceAPI
                 var index = 0;
                 foreach (var item in items.EnumerateArray())
                 {
-                    var element = BuildValue(field.Kind, item, owner, $"{label}[{index}]", result);
+                    var element = BuildValue(field, item, owner, $"{label}[{index}]", result);
                     if (element != null) arr.SetValue(element, index);
                     index++;
                 }
@@ -592,17 +592,18 @@ namespace BluePrinceAPI
             }
 
 
-            var value = BuildValue(field.Kind, spec, owner, label, result);
+            var value = BuildValue(field, spec, owner, label, result);
             if (value == null) return;
 
             if (!FsmReflect.TryWriteRaw(action, field, value, out var failure))
                 result.Problems.Add($"{label}: {failure}");
         }
 
-        private static Il2CppSystem.Object BuildValue(FsmParamKind kind, JsonElement spec,
+        private static Il2CppSystem.Object BuildValue(FsmParam field, JsonElement spec,
                                                             Transform owner, string label,
                                                             FsmImportResult result)
         {
+            var kind = field.Kind;
             // A "var" key means this parameter REFERENCES an FSM variable. It must be
             // rebuilt as a reference, not as whatever value that variable currently
             // holds - one parameter in five is bound, so getting this wrong would
@@ -654,6 +655,52 @@ namespace BluePrinceAPI
 
                 case FsmParamKind.RawBool:   return Flag(spec, "value");
                 case FsmParamKind.RawInt:    return Int(spec, "value");
+
+                case FsmParamKind.RawEnum:
+                {
+                    // Rebuilt against the FIELD's own declared type, never the type
+                    // NAME in the document. The field is authoritative; a document
+                    // naming a type this build does not have would otherwise produce a
+                    // value of the wrong type that writes without complaint.
+                    var enumType = field.IsArray
+                        ? field.Field.FieldType.GetElementType()
+                        : field.Field.FieldType;
+                    if (enumType == null || !enumType.IsEnum)
+                    {
+                        result.Problems.Add($"{label}: classified RawEnum but the field is not an enum.");
+                        return null;
+                    }
+
+                    // NAME first - it is the stable identity and survives an enum
+                    // gaining members. A combined flags value ("A, B") and an
+                    // undefined one ("5") both parse, so this is not a narrow path.
+                    var name = Text(spec, "name");
+                    if (!string.IsNullOrEmpty(name))
+                    {
+                        try { return Il2CppSystem.Enum.Parse(enumType, name); }
+                        catch (System.Exception)
+                        {
+                            result.Notes.Add(
+                                $"{label}: '{name}' is not a member of {enumType.Name}; fell back to the " +
+                                "numeric value. The enum may have changed between game versions.");
+                        }
+                    }
+
+                    if (!spec.TryGetProperty("value", out var numeric)
+                        || numeric.ValueKind != JsonValueKind.Number)
+                    {
+                        result.Problems.Add(
+                            $"{label}: no usable enum name and no numeric value to fall back to.");
+                        return null;
+                    }
+
+                    try { return Il2CppSystem.Enum.ToObject(enumType, numeric.GetInt32()); }
+                    catch (System.Exception e)
+                    {
+                        result.Problems.Add($"{label}: cannot build {enumType.Name} - {e.Message}");
+                        return null;
+                    }
+                }
                 case FsmParamKind.RawFloat:  return Flt(spec, "value");
                 case FsmParamKind.RawString: return (Il2CppSystem.String)(Text(spec, "value") ?? "");
 
