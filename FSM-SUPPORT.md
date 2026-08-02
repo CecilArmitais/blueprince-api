@@ -223,6 +223,65 @@ value read live, not merely by document bytes.
 > import takes the element type - but no measured content exercises one, and
 > `IgnoreEvents+EventType[]` exists. Recorded rather than claimed.
 
+### Templates are LINKED when the document asks - and a 220-byte stub builds a door
+
+The importer first refused to ever re-link a template, on the grounds that a templated
+FSM rebuilds from its template on Init and would discard everything the document built.
+That reasoning was backwards, and the argument against it is decisive:
+
+> If you do not want the link, you simply omit the field - a one-line edit. If the
+> importer refuses to link, there is **no way at all** to express the linked case.
+
+One behaviour supports both; the refusal supported one and silently removed the other. It
+was the same paternalism this importer already got wrong once, substituting a default "on
+safety grounds". **The author decides, and the document is how they say so.**
+
+| `component.template` | result |
+|---|---|
+| a resolvable name | LINKED - graph governed by the template from its next Init |
+| absent or null | self-contained snapshot, immune to any later Init |
+| a name this build lacks | **Problem** - never a silent unlinked FSM |
+
+#### The payoff: ship a stub, not a graph
+
+Because a linked FSM rebuilds from its template, the document does not need to carry the
+graph **at all**:
+
+```json
+{ "schema": 2, "name": "FSM", "startState": null, "description": null,
+  "component": { "enabled": true, "template": "doorfsm-new" },
+  "events": [], "variables": [], "globalTransitions": [], "states": [] }
+```
+
+**220 bytes in; 77 states and 270 actions out** - the complete door brain, re-exporting at
+247722 bytes. Against 221085 bytes for the full document, that is a thousandfold
+reduction, and it is *better* rather than merely smaller: a stub follows the game's own
+template, whereas a full export bakes in the prefab's **71-state stale bake that no live
+door in this game runs**.
+
+So the two modes match the two real cases:
+
+- **reuse the game's behaviour** -> stub plus a template link. Tiny, always current,
+  requires the host game to have that template.
+- **custom behaviour** -> full document, no template. Self-contained, ships in a bundle,
+  cannot be overwritten by an Init.
+
+#### Both sides warn, neither blocks
+
+Export logs when the subject is templated: the document captures the TEMPLATE's current
+content rather than data stored on the object, and will not follow later changes to it.
+
+Import warns - in `result.Notes` and the log - that a linked graph SUPERSEDES the
+document's states, actions and variables on the next Init, and names the escape hatch.
+Verified: templated subjects warn on both sides and neither refuses; an untemplated
+control stays silent.
+
+> **Byte-identity is the wrong assertion for a LINKED import.** The copy matches the
+> TEMPLATE; the document recorded the SOURCE. Where those have drifted the two differ by
+> design - the Gift Shop door exports 71 states and comes back 77. It holds only where
+> the source's own graph already matches its template, as with `deadendfinder` at 3286
+> bytes. Nothing to fix; the assertion just does not apply.
+
 ### The COMPONENT tier - and how a one-field exception hid a defect
 
 `template` first went in as a flat top-level key beside the graph's own fields. That was

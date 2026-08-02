@@ -362,16 +362,8 @@ namespace BluePrinceAPI
             // finished object rather than a half-configured one.
             ApplySettings(root, fsm, result);
 
-            // The template is recorded, never re-linked. Assigning one would hand the
-            // graph back to the template on the next Init and discard this document -
-            // see the templated-FSM finding in FSM-SUPPORT.md.
             var hasComponent = root.TryGetProperty("component", out var componentEl)
                                && componentEl.ValueKind == JsonValueKind.Object;
-            var templateName = hasComponent ? Text(componentEl, "template") : null;
-            if (!string.IsNullOrEmpty(templateName))
-                result.Notes.Add(
-                    $"source FSM used template '{templateName}'; imported as a self-contained "
-                    + "copy with no template link, so a later Init cannot overwrite it");
 
             // ── 4. ASSIGN. Init runs here and clears actions[]. ──────────
             component.Fsm = fsm;
@@ -414,13 +406,59 @@ namespace BluePrinceAPI
             // build, with bindings resolved and wiring set.
 
             // ── 7. the component tier, LAST ──────────────────────────────
-            // Deliberately after the actions are installed and saved. `enabled` is what
-            // decides whether this FSM runs at all - 113 components in this game ship
-            // disabled - and AddComponent produces an ENABLED one, so a source that was
-            // off would otherwise come back running. Disabling earlier would mean
-            // building the rest of the FSM on an already-off component.
-            if (hasComponent)
-                component.enabled = Flag(componentEl, "enabled", component.enabled);
+            if (!hasComponent) return;
+
+            // THE TEMPLATE IS HONOURED, not refused.
+            //
+            // A templated FSM rebuilds its whole graph from the template on Init, so
+            // linking one does discard everything built above. That was first taken as
+            // a reason to never link - which was the same paternalism this importer
+            // already got wrong once, substituting a default "on safety grounds".
+            //
+            // The author decides, and the document is how they say so. Omitting
+            // `template` yields a self-contained snapshot immune to any later Init;
+            // naming one yields a live link that follows the game's own template. A
+            // refusal supports only the first, and there would be NO WAY to express the
+            // second - while honouring it costs the author one edit to get either.
+            //
+            // Named-but-missing is a PROBLEM rather than a silent unlinked FSM: quietly
+            // producing something structurally different from what was asked for is
+            // exactly the failure mode this format exists to prevent.
+            var templateName = Text(componentEl, "template");
+            if (!string.IsNullOrEmpty(templateName))
+            {
+                var template = FindTemplate(templateName);
+                if (template == null)
+                    result.Problems.Add(
+                        $"component.template '{templateName}' not found in this build; "
+                        + "remove the field to import as a self-contained copy instead");
+                else
+                {
+                    // SetFsmTemplate dereferences the component's Fsm, which is why this
+                    // runs after the assignment in step 4 rather than before it.
+                    component.SetFsmTemplate(template);
+
+                    // WARN, never refuse - the link is what the document asked for. But
+                    // everything built above is now decorative: the template governs the
+                    // graph from the next Init, so any edit an author made to the states,
+                    // actions or variables in this document is discarded. Worth saying
+                    // out loud, because the import reports success either way and the
+                    // difference only shows up the next time the FSM initialises.
+                    var warning =
+                        $"FsmImport: '{name}' linked to template '{templateName}'. The template "
+                        + "governs the graph from its next Init, so the states, actions and "
+                        + "variables in this document are SUPERSEDED. Remove component.template "
+                        + "to import a self-contained copy instead.";
+                    result.Notes.Add(warning);
+                    Plugin.Logger?.LogWarning(warning);
+                }
+            }
+
+            // `enabled` decides whether this FSM runs at all - 113 components in this
+            // game ship disabled - and AddComponent produces an ENABLED one, so a source
+            // that was off would otherwise come back running. Applied after the template
+            // so that linking cannot re-enable something the document said was off.
+            component.enabled = Flag(componentEl, "enabled", component.enabled);
         }
 
         /// <summary>
@@ -488,6 +526,31 @@ namespace BluePrinceAPI
             if (IsAbsent(el)) return null;
             var built = BuildValue(kind, null, el, owner, $"{label}.{key}", result);
             return built?.TryCast<T>();
+        }
+
+        /// <summary>
+        /// An FsmTemplate asset by name.
+        ///
+        /// Resolved here rather than through RoomBuilder's cache so the Fsm layer keeps
+        /// no dependency on the Rooms layer - the arrow only ever points the other way.
+        /// Misses are cached too: a document naming a template this build lacks will name
+        /// it once per import, and the sweep is the expensive branch.
+        /// </summary>
+        private static readonly Dictionary<string, FsmTemplate> _templateCache
+            = new Dictionary<string, FsmTemplate>();
+
+        private static FsmTemplate FindTemplate(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return null;
+            if (_templateCache.TryGetValue(name, out var cached) && cached != null) return cached;
+
+            FsmTemplate found = null;
+            var all = Resources.FindObjectsOfTypeAll<FsmTemplate>();
+            for (var i = 0; i < all.Length && found == null; i++)
+                if (all[i] != null && all[i].name == name) found = all[i];
+
+            _templateCache[name] = found;
+            return found;
         }
 
         /// <summary>A bool with an explicit fallback, for keys a schema-1 document lacks.</summary>

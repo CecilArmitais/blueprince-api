@@ -100,16 +100,36 @@ namespace BluePrinceAPI
                 catch (System.Exception) { template = null; }
             }
 
+            // WARN, never refuse. Exporting a templated FSM is legitimate and common -
+            // every door in this game is one - but what lands in the document is the
+            // TEMPLATE's content, not data belonging to this object, because a templated
+            // FSM rebuilds from its template on Init. Two consequences an author is
+            // entitled to be told about rather than discover later:
+            //
+            //   the document is a SNAPSHOT of the template as it is right now, so it
+            //   will not follow later changes to that template; and
+            //
+            //   the object's own serialized graph is NOT what was captured - in this
+            //   game the room prefabs store a 71-state door while the template runs 77,
+            //   and only the template ever executes.
+            if (template != null && component != null)
+                Plugin.Logger?.LogWarning(
+                    $"FsmExport: '{component.FsmName}' on '{component.transform?.name}' is linked to "
+                    + $"template '{template.name}'. The document captures that TEMPLATE's current "
+                    + "content, not data stored on this object, and will not follow later changes "
+                    + "to it. Check this is the snapshot you wanted.");
+
             j.Obj("component");
 
             // An Fsm-only export has no component to read, so it records the state a
             // rebuilt one will have rather than inventing a claim about a source.
             j.Bool("enabled", component == null || component.enabled);
 
-            // Informational ONLY. The importer deliberately never re-links a template:
-            // assigning one hands the graph back to it on the next Init and discards
-            // everything this document says. Recorded because a format that cannot
-            // state a difference cannot round-trip it.
+            // The template is a LIVE INSTRUCTION, not a note. The importer links it when
+            // present, and a linked FSM is governed by the template from its next Init -
+            // so an author who wants a self-contained snapshot removes this field, and one
+            // who wants a door that follows the game's own template leaves it. Both are
+            // reachable; refusing to link would leave the second with no expression at all.
             j.Str("template", template == null ? null : template.name);
             j.EndObj();
         }
