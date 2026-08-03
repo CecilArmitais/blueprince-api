@@ -107,6 +107,18 @@ namespace BluePrinceAPI
             go.name = def.PrefabName;
             SceneNameCensus.Note(def.PrefabName);
 
+            // FORCED, not inherited. Instantiate copies activeSelf, so a room whose
+            // author left the root deactivated in Unity would hand every clone
+            // activeSelf=false - and that fails on the SECOND draft of a day, not the
+            // first, because something on the entry path activates the room you walk
+            // into. Two rooms were written off as game bugs on exactly that evidence.
+            //
+            // The old builder was immune by accident: it created its own root and forced
+            // this, with the authored prefab as a mere child. Using the prefab AS the
+            // root loses that, so the invariant is asserted explicitly. Safe while the
+            // holder is inactive - activeInHierarchy stays false, so nothing Awakes.
+            go.SetActive(true);
+
             // Authored in place, exactly like a bundled mesh is authored at its final
             // position. Applying a transform here would put layout in two places.
             go.transform.localPosition = Vector3.zero;
@@ -190,8 +202,16 @@ namespace BluePrinceAPI
             room.Floors = new Il2CppSystem.Collections.Generic.List<Renderer>();
         }
 
-        /// <summary>The tag a neighbouring door's FindClosest searches for.</summary>
-        private const string DeadEndTag = "deadend";
+        // The `deadend` tag is NOT applied here any more. Dead-end markers are authored
+        // content, so the author tags them in Unity like they position them - a tag is two
+        // clicks in Tags & Layers, and the empty `tags: []` in a fresh project is nobody
+        // having needed one yet, not a limitation.
+        //
+        // UNVERIFIED and worth settling on the next export round trip: whether a tag
+        // applied in the author's project survives the AssetBundle into Blue Prince. Unity
+        // serializes a GameObject's tag as a string and the game defines `deadend`, so
+        // CompareTag should match - but an untagged marker is INVISIBLE to a neighbouring
+        // door's FindClosest, which leaves a doorway into a wall with nothing logged.
 
         // Layers read off stock doors. Interaction and drafting were observed
         // working with everything on layer 0, so these are cosmetic as far as is
