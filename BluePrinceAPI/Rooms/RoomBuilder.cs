@@ -62,117 +62,104 @@ namespace BluePrinceAPI
         }
 
         /// <summary>
-        /// The room's 3D presence. Parented to the inactive holder and then
-        /// activated, so it reads activeSelf=true / activeInHierarchy=false —
-        /// exactly what a stock template reports.
+        /// The room's 3D presence: the AUTHORED PREFAB, used as the room root.
+        ///
+        /// It used to be a new empty GameObject with the bundled prefab instantiated
+        /// INSIDE it as a child named "Shell", plus `_GAMEPLAY/_DOORS` and
+        /// `_GAMEPLAY/DeadEnds` assembled here in C#. All of that is gone. Doors and
+        /// dead-end markers are authored content now, shipped in the prefab like the
+        /// floor and the walls, and their FSMs arrive as documents through
+        /// RoomFsmInstaller - the same path any other authored FSM takes.
+        ///
+        /// Stock rooms have no shell: the room root IS the content root, carrying its
+        /// containers directly. This matches that, and it means an author sees the same
+        /// hierarchy in the editor that the game gets.
+        ///
+        /// Instantiated INTO the inactive holder rather than created-then-parked, which
+        /// gives the same guarantee more cheaply: nothing on the prefab can Awake during
+        /// construction, while activeSelf stays true so clones spawn active.
+        ///
+        /// Returns null when the prefab is missing - the caller must not register a room
+        /// with no geometry.
         /// </summary>
         public static GameObject CreatePrefab(RoomDefinition def)
         {
-            var go = new GameObject(def.PrefabName);
+            var log = Plugin.Logger;
+
+            var authored = BundleLoader.FindPrefab(def.Shell, def.SourceBundle);
+            if (authored == null)
+            {
+                // An ERROR, and fatal. The prefab carries the floor and its colliders,
+                // so a room without it is not "plain" - it is a hole the player falls
+                // through. The one time this fired for real the cause was an asset NAME
+                // COLLISION inside the bundle: the prefab and the manifest TextAsset were
+                // both named after the room id, the loader kept the first, and FindPrefab
+                // returned a TextAsset. Look for the duplicate-name warning at bundle load.
+                log?.LogError(
+                    $"room '{def.Id}': prefab '{def.Shell}' is not available (bundle " +
+                    "missing, still loading, name wrong, or shadowed by a same-named " +
+                    "asset - check for a duplicate-name warning at bundle load). The room " +
+                    "cannot be built.");
+                return null;
+            }
+
+            var go = Object.Instantiate(authored, Holder, false);
+            go.name = def.PrefabName;
             SceneNameCensus.Note(def.PrefabName);
 
-            // Order matters: deactivate, park under the holder, then reactivate.
-            // From here activeInHierarchy is false, so nothing added below can
-            // Awake, while activeSelf is true so clones spawn active.
-            go.SetActive(false);
-            go.transform.SetParent(Holder, false);
-            go.SetActive(true);
+            // Authored in place, exactly like a bundled mesh is authored at its final
+            // position. Applying a transform here would put layout in two places.
+            go.transform.localPosition = Vector3.zero;
+            go.transform.localRotation = Quaternion.identity;
+            go.transform.localScale    = Vector3.one;
 
-            if (!string.IsNullOrWhiteSpace(def.Shell))
-                AddShell(go, def);
+            PaintBareRenderers(go, def);
 
             if (def.Room != null)
                 AddRoomComponent(go, def.Room);
 
-            // _GAMEPLAY, at IDENTITY. Stock rooms nest both _DOORS and DeadEnds
-            // under it - the objects that describe which side is what - and an
-            // earlier version of this builder put them at the room root instead,
-            // to dodge _GAMEPLAY's authoring rotation. That was the wrong fix:
-            // the rotation is avoidable by creating the container at identity,
-            // which 17 stock templates already do (76 use 180, 4 use 270), while
-            // OMITTING the level changes the path every one of those objects
-            // lives at.
-            var gameplay = NewChild(go.transform, "_GAMEPLAY");
-
-            if (def.Doors != null && def.Doors.Count > 0)
-                AddDoors(gameplay, def);
-
-            AddDeadEndMarkers(gameplay, def);
+            var doors = go.transform.Find("_GAMEPLAY/_DOORS");
+            var deadEnds = go.transform.Find("_GAMEPLAY/DeadEnds");
+            log?.LogInfo(
+                $"room '{def.Id}': built from authored prefab '{def.Shell}' - " +
+                $"{(doors == null ? 0 : doors.childCount)} door(s), " +
+                $"{(deadEnds == null ? 0 : deadEnds.childCount)} dead-end marker(s), " +
+                "all authored.");
 
             return go;
         }
 
         /// <summary>
-        /// Instantiate a bundled prefab as the room's static contents.
+        /// The room's fallback material, applied ONLY to renderers the author left bare.
         ///
-        /// This is the only path by which AUTHORED LAYOUT reaches the game: a
-        /// prefab carries its hierarchy and every child transform, where a mesh
-        /// carries vertices and nothing else.
-        ///
-        /// Instantiated at identity, deliberately — the prefab is authored in
-        /// place, exactly like a bundled mesh is authored at its final position.
-        /// Applying a transform here would mean layout lived in two places.
-        ///
-        /// Instantiated into the ALREADY-INACTIVE prefab, so nothing on it can
-        /// run during construction.
+        /// A prefab that ships its own materials keeps them: overwriting would make a
+        /// multi-material room impossible to author, and the room default is a fallback
+        /// rather than a policy.
         /// </summary>
-        private static void AddShell(GameObject prefab, RoomDefinition def)
+        private static void PaintBareRenderers(GameObject root, RoomDefinition def)
         {
-            var log = Plugin.Logger;
-
-            var shell = BundleLoader.FindPrefab(def.Shell, def.SourceBundle);
-            if (shell == null)
-            {
-                // An ERROR, not a warning, since schema 2: the shell carries the
-                // room's floor and its colliders, so a room without it is not
-                // "plain" - it is a hole the player falls through into the next
-                // day. The one time this fired for real, the cause was an asset
-                // NAME COLLISION inside the bundle: the prefab and the manifest
-                // TextAsset were both named after the room id, the loader kept
-                // the first, and FindPrefab found a TextAsset. The duplicate-name
-                // warning at bundle load is the companion symptom to look for.
-                log?.LogError(
-                    $"room '{def.Id}': shell prefab '{def.Shell}' is not available " +
-                    "(bundle missing, still loading, name wrong, or shadowed by a " +
-                    "same-named asset - check for a duplicate-name warning at bundle " +
-                    "load). The room has NO GEOMETRY AND NO FLOOR; the player will " +
-                    "fall through it.");
-                return;
-            }
-
-            var instance = Object.Instantiate(shell, prefab.transform, false);
-            instance.name = "Shell";
-            instance.transform.localPosition = Vector3.zero;
-            instance.transform.localRotation = Quaternion.identity;
-            instance.transform.localScale    = Vector3.one;
-
-            // Only for renderers the author left BARE. A shell that ships its
-            // own materials keeps them: overwriting would make it impossible to
-            // author a multi-material room, and the room's default is meant as a
-            // fallback, not a policy.
             var material = FindMaterial(def.ShellMaterial, def.SourceBundle);
-            var renderers = instance.GetComponentsInChildren<MeshRenderer>(true);
-            var painted = 0;
-            if (material != null)
-            {
-                for (var i = 0; i < renderers.Length; i++)
-                {
-                    var r = renderers[i];
-                    if (r == null) continue;
-                    if (r.sharedMaterials != null && r.sharedMaterials.Length > 0 &&
-                        r.sharedMaterials[0] != null) continue;   // author supplied one, leave it
+            if (material == null) return;
 
-                    var mats = new Il2CppReferenceArray<Material>(1);
-                    mats[0] = material;
-                    r.sharedMaterials = mats;
-                    painted++;
-                }
+            var renderers = root.GetComponentsInChildren<MeshRenderer>(true);
+            var painted = 0;
+            for (var i = 0; i < renderers.Length; i++)
+            {
+                var r = renderers[i];
+                if (r == null) continue;
+                if (r.sharedMaterials != null && r.sharedMaterials.Length > 0 &&
+                    r.sharedMaterials[0] != null) continue;   // author supplied one
+
+                var mats = new Il2CppReferenceArray<Material>(1);
+                mats[0] = material;
+                r.sharedMaterials = mats;
+                painted++;
             }
 
-            log?.LogInfo(
-                $"room '{def.Id}': shell '{def.Shell}' instantiated - " +
-                $"{instance.transform.childCount} child object(s), " +
-                $"{renderers.Length} renderer(s), {painted} given the '{def.ShellMaterial}' material.");
+            if (painted > 0)
+                Plugin.Logger?.LogInfo(
+                    $"room '{def.Id}': painted {painted} bare renderer(s) with " +
+                    $"'{def.ShellMaterial}'.");
         }
 
         private static void AddRoomComponent(GameObject go, RoomComponentDefinition spec)
@@ -203,345 +190,8 @@ namespace BluePrinceAPI
             room.Floors = new Il2CppSystem.Collections.Generic.List<Renderer>();
         }
 
-        /// <summary>
-        /// Local position and Y rotation for a door, in ROOM SPACE.
-        ///
-        /// In room space the convention is ordinary: +Z north, +X east, all
-        /// doors facing inward.
-        ///
-        /// DO NOT use the offsets quoted in the room-anatomy notes directly —
-        /// those are measured inside `_GAMEPLAY`, which carries its own rotation
-        /// (180 on 76 templates, 0 on 17, 270 on 4). Cancelling "the 180" is
-        /// right for most rooms and mirrors every door on the rest.
-        ///
-        /// WE DO NOT REPRODUCE THE STOCK ROTATION STACKS, DELIBERATELY. Survey
-        /// found stock rooms distributing door orientation across several
-        /// layers — a room root counter-rotated 180 (`Entrance Hall`), a
-        /// door-container node rotated 90 (`Vestibule`, `Tunnel`), and in one
-        /// case a `Tile Rotator` at 270 (`Rotunda`) — with no single frame in
-        /// which all 185 surveyed door names read correctly. Treat that as an
-        /// artifact of how the game was developed, not a convention to match.
-        /// Naming a door for its wall and placing it on that wall in room space
-        /// is sufficient: the rotator orients the room at placement, and this is
-        /// verified in game — a drafted room's doors render, hinge and walk
-        /// correctly after rotation.
-        ///
-        /// <paramref name="spec"/> supplies inset and lateral offset; see
-        /// DoorDefinition for the sign rule.
-        /// </summary>
-        private static bool TryDoorPlacement(DoorDefinition spec, out Vector3 pos, out float rotY)
-        {
-            var inset  = spec.Inset;
-            var offset = spec.Offset;
-
-            // Positive offset runs CLOCKWISE seen from above, which is also "to
-            // your right when facing the door from the room's centre". One sign
-            // rule for all four walls.
-            switch ((spec.Direction ?? string.Empty).Trim().ToUpperInvariant())
-            {
-                case "N": pos = new Vector3( offset, 0f,  inset); rotY = 180f; return true;
-                case "S": pos = new Vector3(-offset, 0f, -inset); rotY =   0f; return true;
-                case "E": pos = new Vector3( inset,  0f, -offset); rotY = 270f; return true;
-                case "W": pos = new Vector3(-inset,  0f,  offset); rotY =  90f; return true;
-            }
-            pos = Vector3.zero;
-            rotY = 0f;
-            return false;
-        }
-
-        private static void AddDoors(GameObject parent, RoomDefinition def)
-        {
-            var log = Plugin.Logger;
-
-            // _DOORS sits under _GAMEPLAY, matching stock. It used to sit at the
-            // room root to avoid _GAMEPLAY's authoring rotation - which worked
-            // for the door itself and broke anything that locates a room's sides
-            // by path. Our _GAMEPLAY is created at identity, so the rotation is
-            // avoided without losing the level.
-            var doorsRoot = NewChild(parent.transform, "_DOORS");
-
-            for (var i = 0; i < def.Doors.Count; i++)
-            {
-                var spec = def.Doors[i];
-                if (spec == null) continue;
-
-                if (!TryDoorPlacement(spec, out var pos, out var rotY))
-                {
-                    log?.LogError($"room '{def.Id}': door direction '{spec.Direction}' is not N/S/E/W; skipped.");
-                    continue;
-                }
-
-                BuildDoor(doorsRoot.transform, spec, def, pos, rotY);
-            }
-        }
-
-        /// <summary>
-        /// A "&lt;DIR&gt; DeadEnd" marker for every side that is NOT a door.
-        ///
-        /// Measured on live placed rooms: `Nook` (NClosed/SDoor/EClosed/WDoor)
-        /// carries `N DeadEnd` and `E DeadEnd`; `Parlor`
-        /// (NWindow/SDoor/EWindow/WDoor) carries the same two. So the rule is
-        /// every side that is not a DOOR - a Window gets one as well - and the
-        /// marker sits at the wall midpoint, 5 units out on that axis.
-        ///
-        /// They are EMPTY TRANSFORMS. Not a single component between them, on
-        /// any room examined. Whatever reads them reads position and name.
-        ///
-        /// Stock rooms nest these as _GAMEPLAY/DeadEnds. We put DeadEnds
-        /// directly under the root, because our rooms deliberately do not
-        /// reproduce _GAMEPLAY's authoring rotation - and it is the ROOM-space
-        /// position that matters, which is what is set here.
-        ///
-        /// WHY THIS MATTERS: every stock room has them and ours had none. The
-        /// game removes door objects at placement when they lead nowhere - Nook
-        /// declares two door walls and its placed instance keeps one - so a room
-        /// that cannot describe its closed sides is missing half of that
-        /// contract.
-        /// </summary>
-        private static void AddDeadEndMarkers(GameObject parent, RoomDefinition def)
-        {
-            // With no Room component there is no wall configuration to read, so
-            // there is nothing to mark.
-            if (def.Room == null) return;
-
-            var container = NewChild(parent.transform, "DeadEnds");
-            var made = 0;
-
-            made += MaybeDeadEnd(container.transform, "N", def.Room.WallNorth, new Vector3(0f, 0f,  5f));
-            made += MaybeDeadEnd(container.transform, "S", def.Room.WallSouth, new Vector3(0f, 0f, -5f));
-            made += MaybeDeadEnd(container.transform, "E", def.Room.WallEast,  new Vector3( 5f, 0f, 0f));
-            made += MaybeDeadEnd(container.transform, "W", def.Room.WallWest,  new Vector3(-5f, 0f, 0f));
-
-            var tagged = 0;
-            for (var i = 0; i < container.transform.childCount; i++)
-            {
-                var child = container.transform.GetChild(i);
-                if (child != null && child.CompareTag(DeadEndTag)) tagged++;
-            }
-
-            // Report TAGGED, not just created. The previous version logged a
-            // correct-looking count while every marker was invisible to the
-            // search that matters.
-            Plugin.Logger?.LogInfo(
-                $"room '{def.Id}': {made} dead-end marker(s) for the non-door sides, " +
-                $"{tagged} carrying the '{DeadEndTag}' tag.");
-        }
-
-        private static int MaybeDeadEnd(Transform parent, string dir, string wall, Vector3 pos)
-        {
-            // Anything that is not a Door gets one, Window included.
-            if (string.Equals(wall, "Door", System.StringComparison.OrdinalIgnoreCase)) return 0;
-
-            var go = NewChild(parent, dir + " DeadEnd");
-            go.transform.localPosition = pos;
-
-            // THE TAG IS THE WHOLE MECHANISM. A neighbouring door decides whether
-            // it is blocked with FindClosest(withTag: "deadend") followed by a
-            // distance test - not by names, paths, colliders or wall metadata. An
-            // untagged marker is invisible to that search, so the neighbour
-            // concludes the way is open and leaves a doorway into a wall.
-            //
-            // Measured: every stock marker (Closet N/E/W, Nook N/E, Chapel N)
-            // carries this tag; the DeadEnds CONTAINER does not, and neither does
-            // the DeadEndFinder. Only the per-side markers.
-            try
-            {
-                go.tag = DeadEndTag;
-            }
-            catch (System.Exception ex)
-            {
-                // Setting an undefined tag throws. It is defined in Blue Prince,
-                // but say so loudly rather than shipping silent markers - a
-                // missing tag looks exactly like nothing being wrong.
-                Plugin.Logger?.LogError(
-                    $"could not tag '{go.name}' as '{DeadEndTag}' - {ex.GetType().Name}: {ex.Message}. " +
-                    "Neighbouring doors will not detect this side as blocked.");
-            }
-            return 1;
-        }
-
         /// <summary>The tag a neighbouring door's FindClosest searches for.</summary>
         private const string DeadEndTag = "deadend";
-
-        /// <summary>
-        /// Reproduce the stock door skeleton. The names and nesting ARE the
-        /// interface PlayMaker resolves against, and the transforms and collider
-        /// bounds are authored values that cannot be derived.
-        /// </summary>
-        private static void BuildDoor(Transform doorsRoot, DoorDefinition spec,
-                                      RoomDefinition def, Vector3 pos, float rotY)
-        {
-            var log = Plugin.Logger;
-
-            var door = NewChild(doorsRoot, spec.Direction + " Door");
-            door.transform.localPosition = pos;
-            door.transform.localRotation = Quaternion.Euler(0f, rotY, 0f);
-
-            // --- frame, and the two jamb colliders ------------------------
-            var frame = NewChild(door.transform, "Door Frame Industrial", LayerLight1);
-            frame.transform.localPosition = new Vector3(0.027f, -0.014f, -0.149f);
-            frame.transform.localScale    = new Vector3(0.98f, 1.00f, 0.75f);
-
-            // The frame does NOT swing - it is a sibling of Door Code, not a
-            // child of the panel. Optional: 33 stock doors have colliders here
-            // and no mesh at all, so an absent frame mesh is a supported
-            // configuration rather than a degraded one.
-            var frameMesh = BundleLoader.FindMesh(spec.FrameMesh, def.SourceBundle);
-            if (frameMesh != null)
-            {
-                var fmf = frame.AddComponent<MeshFilter>();
-                var fmr = frame.AddComponent<MeshRenderer>();
-                fmf.sharedMesh = frameMesh;
-                ApplyMaterial(fmr, spec.FrameMaterial, def.SourceBundle);
-            }
-            else if (!string.IsNullOrWhiteSpace(spec.FrameMesh))
-            {
-                log?.LogWarning(
-                    $"room '{def.Id}': frameMesh '{spec.FrameMesh}' is not available " +
-                    "(bundle missing, still loading, or the name is wrong); the frame will be " +
-                    "invisible but its jamb colliders still apply.");
-            }
-
-            var jambs = NewChild(frame.transform, "Frame Colliders");
-            jambs.transform.localPosition = new Vector3(0.019f, 1.379f, -0.733f);
-            jambs.transform.localScale    = new Vector3(1.24f, 1.00f, 1.66f);
-
-            // Thin uprights either side of the opening. Built as DEFAULT 1x1x1
-            // boxes these become solid cubes at authored offsets, which is what
-            // filled an early test room with invisible blocks.
-            var jambA = jambs.AddComponent<BoxCollider>();
-            jambA.size   = new Vector3(0.133f, 2.846f, 0.220f);
-            jambA.center = new Vector3(-0.572f, 0f, 0.383f);
-            var jambB = jambs.AddComponent<BoxCollider>();
-            jambB.size   = new Vector3(0.129f, 2.846f, 0.189f);
-            jambB.center = new Vector3(0.529f, 0f, 0.395f);
-
-            // --- Door Code: the interaction volume ------------------------
-            var code = NewChild(door.transform, "Door Code", LayerClickable);
-            code.transform.localPosition = new Vector3(-0.682f, 0.345f, -0.645f);
-            code.transform.localScale    = new Vector3(1.26f, 1.02f, 1.00f);
-
-            // isTrigger is NOT optional. Built solid this single collider walls
-            // off the doorway on its own, while everything still looks correct.
-            var codeBox = code.AddComponent<BoxCollider>();
-            codeBox.size      = new Vector3(1.223f, 2.470f, 0.187f);
-            codeBox.center    = new Vector3(0.576f, 0.889f, 0.448f);
-            codeBox.isTrigger = true;
-
-            AttachFsmStub(code, DoorDefinition.DoorFsmTemplate, def.Id, "Door Code");
-
-            // --- Door Quads: the panel that swings ------------------------
-            // Its ORIGIN is the hinge. It carries the renderer but no mesh of
-            // its own; see Panel Visual below.
-            var quads = NewChild(code.transform, "Door Quads", LayerLight1);
-            quads.transform.localPosition = new Vector3(0.088f, 0.874f, 0.485f);
-            quads.transform.localScale    = new Vector3(0.78f, 0.98f, 0.60f);
-            AttachFsmStub(quads, DoorDefinition.DoorModelTemplate, def.Id, "Door Quads");
-
-            // NO RETUNING HERE. DoorTuner used to edit this door's copy of the panel
-            // FSM from four traits, and the edits never reached play: a templated FSM
-            // rebuilds from its template on a FRESH Init, and drafting the room does
-            // exactly that. Measured - scratch_room's E Door carries a 90 degree handle
-            // on the template and its drafted clone reads the stock 36.
-            //
-            // Per-door values cannot coexist with a template link across instantiation.
-            // Reaching play needs an UNTEMPLATED FSM document, which the importer
-            // supports today and the editor will generate; see ROADMAP, "Editor UI
-            // refinement". The four trait fields that fed it are gone from
-            // DoorDefinition entirely.
-
-            // THE HINGE OFFSET LIVES IN THE MESH, not the transform. A stock
-            // door's geometry is baked with bounds.center.x = +0.607 so that
-            // Door Quads' origin lands on the hinge edge and the panel hangs off
-            // it. A mesh centred on its own origin straddles the pivot: the door
-            // sits off-centre in the doorway and spins about its middle instead
-            // of swinging. Until a room ships its own art, a child transform
-            // carries the offset and reproduces the stock bounds exactly
-            // (extents 0.627 x 1.264 x 0.049, doubled to a unit cube's scale).
-            var bundleMesh = BundleLoader.FindMesh(spec.PanelMesh, def.SourceBundle);
-
-            if (bundleMesh != null || spec.PlaceholderPanel)
-            {
-                var panel = NewChild(quads.transform, "Panel Visual", LayerLight1);
-
-                var mf = panel.AddComponent<MeshFilter>();
-                var mr = panel.AddComponent<MeshRenderer>();
-                ApplyMaterial(mr, spec.PanelMaterial, def.SourceBundle);
-
-                if (bundleMesh != null)
-                {
-                    // A bundle mesh carries its own dimensions AND hinge offset,
-                    // exactly as the stock meshes do, so the child stays at
-                    // identity. Applying the placeholder's corrective transform
-                    // here would offset it twice.
-                    mf.sharedMesh = bundleMesh;
-                }
-                else
-                {
-                    // A primitive is centred on its own origin, so the offset and
-                    // size have to be carried on the transform instead.
-                    mf.sharedMesh = PrimitiveCube();
-                    panel.transform.localPosition = new Vector3(0.607f, 0.010f, -0.006f);
-                    panel.transform.localScale    = new Vector3(1.254f, 2.528f, 0.098f);
-
-                    if (!string.IsNullOrWhiteSpace(spec.PanelMesh))
-                    {
-                        Plugin.Logger?.LogWarning(
-                            $"room '{def.Id}': panelMesh '{spec.PanelMesh}' is not available " +
-                            "(bundle missing, still loading, or the name is wrong); " +
-                            "using the placeholder slab instead.");
-                    }
-                }
-            }
-
-            var doorCollider = NewChild(quads.transform, "DOOR COLLIDER");
-            doorCollider.transform.localPosition = new Vector3(-0.112f, -0.889f, -0.746f);
-            doorCollider.transform.localScale    = new Vector3(1.28f, 1.02f, 1.66f);
-            var solid = doorCollider.AddComponent<BoxCollider>();
-            solid.size   = new Vector3(1.000f, 2.481f, 0.217f);
-            solid.center = new Vector3(0.558f, 0.894f, 0.454f);
-
-            // HANDLE. Created AFTER "DOOR COLLIDER" deliberately: the door-model
-            // FSM finds it with GetChild, a POSITIONAL lookup, and stock panels
-            // order their children DOOR COLLIDER, Handle, OUT_<panel>. Emitting
-            // them in another order risks the FSM tweening the wrong object.
-            // The exact index was not read out of the action - only that
-            // GetChild is the mechanism - so matching stock order is treated as
-            // a requirement, not a preference.
-            var handle = NewChild(quads.transform, "Handle", LayerLight1);
-            handle.transform.localPosition = new Vector3(1.129f, -0.015f, 0.107f)
-                                           + ToVector3(spec.HandleOffset, Vector3.zero);
-            handle.transform.localScale    = new Vector3(1.00f, 1.00f, 1.15f);
-
-            // The FSM turns this node about its OWN origin, so the mesh must be
-            // authored around the axis it should twist on.
-            var handleMesh = BundleLoader.FindMesh(spec.HandleMesh, def.SourceBundle);
-            if (handleMesh != null)
-            {
-                var hmf = handle.AddComponent<MeshFilter>();
-                var hmr = handle.AddComponent<MeshRenderer>();
-                hmf.sharedMesh = handleMesh;
-                ApplyMaterial(hmr, spec.HandleMaterial, def.SourceBundle);
-            }
-            else if (!string.IsNullOrWhiteSpace(spec.HandleMesh))
-            {
-                log?.LogWarning(
-                    $"room '{def.Id}': handleMesh '{spec.HandleMesh}' is not available " +
-                    "(bundle missing, still loading, or the name is wrong); the handle node " +
-                    "still exists and is still tweened, it is simply invisible.");
-            }
-
-            // --- dead-end detection ---------------------------------------
-            var finder = NewChild(door.transform, "DeadEndFinder");
-            finder.transform.localPosition = new Vector3(0.010f, 0f, -0.691f);
-            finder.transform.localScale    = new Vector3(1.11f, 1f, 1f);
-            AttachFsmStub(finder, DoorDefinition.DeadEndFinderTemplate, def.Id, "DeadEndFinder");
-
-            Plugin.Logger?.LogInfo(
-                $"room '{def.Id}': {spec.Direction} door built at " +
-                $"({pos.x:F3},{pos.y:F3},{pos.z:F3}) rotY={rotY:F0}; " +
-                "3 FSM stubs (doorfsm-new, Basic Door B, deadendfinder).");
-        }
 
         // Layers read off stock doors. Interaction and drafting were observed
         // working with everything on layer 0, so these are cosmetic as far as is
@@ -623,71 +273,12 @@ namespace BluePrinceAPI
             return null;
         }
 
-        private static void ApplyMaterial(MeshRenderer renderer, string materialName, string ownerBundle = null)
-        {
-            var material = FindMaterial(materialName, ownerBundle);
-            if (material == null)
-            {
-                Plugin.Logger?.LogWarning(
-                    $"material '{materialName}' not found; renderer will use the default " +
-                    "(usually magenta under URP).");
-                return;
-            }
-
-            var mats = new Il2CppReferenceArray<Material>(1);
-            mats[0] = material;
-            renderer.sharedMaterials = mats;
-        }
-
-        private static Mesh PrimitiveCube()
-        {
-            return Resources.GetBuiltinResource<Mesh>("Cube.fbx");
-        }
-
         /// <summary>Bundle mesh lookup, exposed so the validator can report on a
         /// named mesh without duplicating the resolution rule.</summary>
         public static Mesh FindMeshFromBundles(string assetName, string ownerBundle = null)
         {
             return BundleLoader.FindMesh(assetName, ownerBundle);
         }
-
-        /// <summary>
-        /// Attach a templated FSM to an object that is still dormant.
-        /// </summary>
-        /// <summary>
-        /// Attach an FSM as a TEMPLATE STUB - a document that names a template and carries
-        /// no graph of its own.
-        ///
-        /// This replaced a bespoke `AttachTemplate` helper, and the change is smaller than
-        /// it looks: a templated component rebuilds from its template on Init either way,
-        /// so the door behaves identically. What it buys is one code path instead of two.
-        /// Every FSM this API creates now goes through FsmImport, so the stub gets the
-        /// same treatment as any other document - Unity message proxies wired, `enabled`
-        /// honoured, problems reported the same way.
-        ///
-        /// A door's three FSMs are ~660 bytes as stubs against ~247 KB as full documents,
-        /// and a stub tracks the game's own template rather than freezing a copy of it -
-        /// which matters here, because the copy baked into room prefabs is a 71-state
-        /// graph that no live door in the game runs.
-        /// </summary>
-        private static PlayMakerFSM AttachFsmStub(GameObject host, string templateName,
-                                                  string roomId, string where)
-        {
-            var json = "{\"schema\": 2, \"name\": \"FSM\", \"startState\": null,"
-                     + " \"description\": null, \"component\": { \"enabled\": true,"
-                     + " \"template\": \"" + templateName + "\" }, \"events\": [],"
-                     + " \"variables\": [], \"globalTransitions\": [], \"states\": [] }";
-
-            var result = FsmImport.FromJson(json, host);
-            if (result.Ok) return result.Component;
-
-            Plugin.Logger?.LogError(
-                $"room '{roomId}': could not attach FSM template '{templateName}' to {where}"
-                + (result.Problems.Count > 0 ? " - " + result.Problems[0] : "")
-                + ". This door will not work.");
-            return null;
-        }
-
 
         /// <summary>
         /// A valid but empty Fsm. EMPTY ARRAYS, NOT NULL — assigning

@@ -242,19 +242,14 @@ namespace BluePrinceAPI
         ///             `Begin` is delivered to the room object with sendToChildren
         ///             FALSE, so an FSM that needs to hear it must be on this object
         ///             and nowhere else.
-        ///   "."    -> the AUTHORED room root, which currently arrives as a child
-        ///             named "Shell".
-        ///   A PATH -> resolved inside the authored room. An author's paths are
-        ///             relative to their own root, because that is the only hierarchy
-        ///             they can see.
+        ///   "."    -> the same object. Kept as a synonym so documents written
+        ///             against the old shell layout still resolve.
+        ///   A PATH -> resolved from the room root, which IS the author's own root.
         ///
-        /// The split looks inconsistent and is deliberate: it matches what these mean
-        /// AFTER the shell wrapper goes away. Then there is one root, empty means it,
-        /// and a path is relative to it - and nothing an author wrote has to change.
-        /// See the ROADMAP entry on collapsing the room hierarchy.
-        ///
-        /// A room with no shell resolves paths against the root, which is right:
-        /// there is no authored hierarchy for them to be relative to.
+        /// The shell wrapper is gone as of 2026-08-03, and this is the collapse the
+        /// comment here used to anticipate: one root, empty means it, a path is relative
+        /// to it. Nothing an author wrote had to change, which was the point of splitting
+        /// EMPTY from "." in the first place.
         /// </summary>
         private static GameObject Resolve(GameObject prefab, string target, out string why)
         {
@@ -263,12 +258,11 @@ namespace BluePrinceAPI
             // The room as the GAME sees it - the object it addresses by name.
             if (string.IsNullOrWhiteSpace(target)) return prefab;
 
-            var authored = prefab.transform.Find("Shell");
-            var origin = authored != null ? authored.gameObject : prefab;
+            // "." meant the authored root back when it arrived as a child named
+            // "Shell". The prefab IS the authored root now, so both spellings land here.
+            if (target == ".") return prefab;
 
-            if (target == ".") return origin;
-
-            var current = origin.transform;
+            var current = prefab.transform;
             var parts = target.Split('/');
             for (var i = 0; i < parts.Length; i++)
             {
@@ -278,9 +272,9 @@ namespace BluePrinceAPI
                 var next = current.Find(part);
                 if (next == null)
                 {
-                    var where = current.gameObject == origin
+                    var where = current.gameObject == prefab
                         ? "the room root you authored"
-                        : $"'{PathOf(origin, current.gameObject)}'";
+                        : $"'{PathOf(prefab, current.gameObject)}'";
                     why = $"no child '{part}' under {where}";
                     return null;
                 }

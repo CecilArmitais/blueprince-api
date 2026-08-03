@@ -177,6 +177,17 @@ namespace BluePrinceAPI
 
             var prefab = RoomBuilder.CreatePrefab(definition);
 
+            // CreatePrefab returns null when the authored prefab is missing. Since the
+            // collapse there is nothing to fall back to - the prefab IS the room, not a
+            // decoration inside one - so a room with no geometry must not register.
+            if (prefab == null)
+            {
+                log?.LogError(
+                    $"RoomApi.Add: refusing to register '{definition.Id}' - its prefab " +
+                    "could not be built. See the error above.");
+                return null;
+            }
+
             // FSMs and ArrayList proxies, once, on the prefab the clones come from.
             //
             // Here rather than in CreatePrefab because failure has to reach THIS
