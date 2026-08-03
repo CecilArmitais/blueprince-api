@@ -428,7 +428,7 @@ namespace BluePrinceAPI
             codeBox.center    = new Vector3(0.576f, 0.889f, 0.448f);
             codeBox.isTrigger = true;
 
-            AttachTemplate(code, DoorDefinition.DoorFsmTemplate, def.Id, "Door Code");
+            AttachFsmStub(code, DoorDefinition.DoorFsmTemplate, def.Id, "Door Code");
 
             // --- Door Quads: the panel that swings ------------------------
             // Its ORIGIN is the hinge. It carries the renderer but no mesh of
@@ -436,15 +436,19 @@ namespace BluePrinceAPI
             var quads = NewChild(code.transform, "Door Quads", LayerLight1);
             quads.transform.localPosition = new Vector3(0.088f, 0.874f, 0.485f);
             quads.transform.localScale    = new Vector3(0.78f, 0.98f, 0.60f);
-            var modelFsm = AttachTemplate(quads, DoorDefinition.DoorModelTemplate, def.Id, "Door Quads");
+            AttachFsmStub(quads, DoorDefinition.DoorModelTemplate, def.Id, "Door Quads");
 
-            // Retune THIS door's copy immediately after the template lands.
-            // Doing it here rather than at placement is a bet that
-            // SetFsmTemplate copies the states eagerly; DoorTuner reports the
-            // state and action counts it saw precisely so that bet is checkable
-            // from the log rather than by staring at a door.
-            if (modelFsm != null)
-                DoorTuner.Apply(modelFsm, spec, def.Id, spec.Direction);
+            // NO RETUNING HERE. DoorTuner used to edit this door's copy of the panel
+            // FSM from four traits, and the edits never reached play: a templated FSM
+            // rebuilds from its template on a FRESH Init, and drafting the room does
+            // exactly that. Measured - scratch_room's E Door carries a 90 degree handle
+            // on the template and its drafted clone reads the stock 36.
+            //
+            // Per-door values cannot coexist with a template link across instantiation.
+            // Reaching play needs an UNTEMPLATED FSM document, which the importer
+            // supports today and the editor will generate; see ROADMAP, "Editor UI
+            // refinement".
+            WarnIgnoredDoorTraits(spec, def.Id);
 
             // THE HINGE OFFSET LIVES IN THE MESH, not the transform. A stock
             // door's geometry is baked with bounds.center.x = +0.607 so that
@@ -531,13 +535,12 @@ namespace BluePrinceAPI
             var finder = NewChild(door.transform, "DeadEndFinder");
             finder.transform.localPosition = new Vector3(0.010f, 0f, -0.691f);
             finder.transform.localScale    = new Vector3(1.11f, 1f, 1f);
-            AttachTemplate(finder, DoorDefinition.DeadEndFinderTemplate, def.Id, "DeadEndFinder");
+            AttachFsmStub(finder, DoorDefinition.DeadEndFinderTemplate, def.Id, "DeadEndFinder");
 
             Plugin.Logger?.LogInfo(
                 $"room '{def.Id}': {spec.Direction} door built at " +
                 $"({pos.x:F3},{pos.y:F3},{pos.z:F3}) rotY={rotY:F0}; " +
-                $"handle {spec.HandleRotation:F0}->{spec.HandleReturnRotation:F0} deg, " +
-                $"volumes {spec.OpenVolume:F3}/{spec.LockedVolume:F3}.");
+                "3 FSM stubs (doorfsm-new, Basic Door B, deadendfinder).");
         }
 
         // Layers read off stock doors. Interaction and drafting were observed
@@ -651,27 +654,69 @@ namespace BluePrinceAPI
         /// <summary>
         /// Attach a templated FSM to an object that is still dormant.
         /// </summary>
-        private static PlayMakerFSM AttachTemplate(GameObject host, string templateName, string roomId, string where)
+        /// <summary>
+        /// Attach an FSM as a TEMPLATE STUB - a document that names a template and carries
+        /// no graph of its own.
+        ///
+        /// This replaced a bespoke `AttachTemplate` helper, and the change is smaller than
+        /// it looks: a templated component rebuilds from its template on Init either way,
+        /// so the door behaves identically. What it buys is one code path instead of two.
+        /// Every FSM this API creates now goes through FsmImport, so the stub gets the
+        /// same treatment as any other document - Unity message proxies wired, `enabled`
+        /// honoured, problems reported the same way.
+        ///
+        /// A door's three FSMs are ~660 bytes as stubs against ~247 KB as full documents,
+        /// and a stub tracks the game's own template rather than freezing a copy of it -
+        /// which matters here, because the copy baked into room prefabs is a 71-state
+        /// graph that no live door in the game runs.
+        /// </summary>
+        private static PlayMakerFSM AttachFsmStub(GameObject host, string templateName,
+                                                  string roomId, string where)
         {
-            var template = FindFsmTemplate(templateName);
-            if (template == null)
-            {
-                Plugin.Logger?.LogError(
-                    $"room '{roomId}': FsmTemplate '{templateName}' not found; " +
-                    $"{where} has no FSM and this door will not work.");
-                return null;
-            }
+            var json = "{\"schema\": 2, \"name\": \"FSM\", \"startState\": null,"
+                     + " \"description\": null, \"component\": { \"enabled\": true,"
+                     + " \"template\": \"" + templateName + "\" }, \"events\": [],"
+                     + " \"variables\": [], \"globalTransitions\": [], \"states\": [] }";
 
-            var fsm = host.AddComponent<PlayMakerFSM>();
+            var result = FsmImport.FromJson(json, host);
+            if (result.Ok) return result.Component;
 
-            // SetFsmTemplate DEREFERENCES the component's Fsm, which is null on a
-            // freshly added PlayMakerFSM — calling it directly throws
-            // NullReferenceException from inside PlayMakerFSM.SetFsmTemplate.
-            // Measured live, not guessed.
-            fsm.Fsm = NewEmptyFsm();
+            Plugin.Logger?.LogError(
+                $"room '{roomId}': could not attach FSM template '{templateName}' to {where}"
+                + (result.Problems.Count > 0 ? " - " + result.Problems[0] : "")
+                + ". This door will not work.");
+            return null;
+        }
 
-            fsm.SetFsmTemplate(template);
-            return fsm;
+        /// <summary>
+        /// The four door traits no longer do anything, and saying so is better than a
+        /// field that silently stopped working.
+        ///
+        /// They fed DoorTuner, whose edits are discarded when the room is drafted. Kept
+        /// rather than deleted so existing room definitions still load; the editor will
+        /// eventually turn them into a real, UNTEMPLATED panel FSM.
+        /// </summary>
+        private static void WarnIgnoredDoorTraits(DoorDefinition spec, string roomId)
+        {
+            if (spec == null) return;
+
+            var custom = "";
+            if (!Mathf.Approximately(spec.HandleRotation, 36f))
+                custom += $"handleRotation={spec.HandleRotation:F0} ";
+            if (!Mathf.Approximately(spec.HandleReturnRotation, 0f))
+                custom += $"handleReturnRotation={spec.HandleReturnRotation:F0} ";
+            if (!Mathf.Approximately(spec.OpenVolume, 0.015f))
+                custom += $"openVolume={spec.OpenVolume:F3} ";
+            if (!Mathf.Approximately(spec.LockedVolume, 0.5f))
+                custom += $"lockedVolume={spec.LockedVolume:F3} ";
+            if (custom.Length == 0) return;
+
+            Plugin.Logger?.LogWarning(
+                $"room '{roomId}': door traits are IGNORED and have been since they were "
+                + $"added ({custom.Trim()}). A templated FSM rebuilds from its template when "
+                + "the room is drafted, so per-door tuning never reached play. Support for "
+                + "this is planned as an authored, untemplated panel FSM - see ROADMAP, "
+                + "\"Editor UI refinement\".");
         }
 
         /// <summary>

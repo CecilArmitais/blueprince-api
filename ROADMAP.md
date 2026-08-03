@@ -324,6 +324,43 @@ Adding a rule here needs the mechanic understood first, not just the composition
 counted. A warning that names a constraint without knowing its consequence is worse
 than none.
 
+## Editor UI refinement
+
+Authoring quality, as distinct from capability. Everything here is something the API can
+already express and the editor cannot yet ask for.
+
+### Door UI should allow custom tuning, and generate the FSM
+
+The four door traits — `handleRotation`, `handleReturnRotation`, `openVolume`,
+`lockedVolume` — were removed from the runtime because they never reached play: a
+templated FSM rebuilds from its template when the room is drafted, discarding anything
+written to the instance. They are still parsed and now warn that they are ignored.
+
+The capability itself is not gone, it moved. An **untemplated** panel FSM survives Init
+untouched, so per-door tuning works the moment the door ships its own document instead of
+a template stub. That is a thing the importer supports today; what is missing is a way to
+author it without hand-editing 22.6 KB of JSON.
+
+So the editor should:
+
+- expose the traits as door properties again — handle rotation, return angle, open and
+  locked volumes, and whatever else the panel FSM exposes;
+- **generate the panel FSM document** from them: start from `Basic Door B`, apply the
+  values, and export it UNLINKED so no template can overwrite it;
+- fall back to a **template stub** when every trait is default, since that is smaller,
+  always current with the game, and behaviourally identical.
+
+The stub-versus-document choice is then an implementation detail the author never sees:
+they set a handle angle, and the exporter decides whether that needs a real document.
+
+Two things to get right, both learned the hard way:
+
+- the generated document must be **untemplated**. A document that names a template hands
+  the graph back on the next Init, which is exactly how the old tuner failed.
+- **default detection has to be against the template's values**, not against zero. Four of
+  six API-built doors already carried exact `Basic Door B` values while appearing tuned,
+  which is what let the failure hide for so long.
+
 ## Long term
 
 ### Custom FSM support — ✅ BUILT
