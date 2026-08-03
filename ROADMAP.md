@@ -126,7 +126,44 @@ that could disagree with another value the author typed, with no runtime complai
 dropped fields would be silently ignored and the room would ship under default names
 colliding with every other v1 room — a loud failure is strictly better.
 
-### Doors are described by BEHAVIOUR, not by template name — DONE
+### Doors are described by BEHAVIOUR, not by template name — ⚠️ INEFFECTIVE IN PLAY
+
+> **CORRECTED 2026-08-02. `DoorTuner` has no effect on any drafted room.** It runs in
+> `BuildDoor`, at room-TEMPLATE build time. Drafting clones that prefab, and the clone's
+> `Awake` finds no loaded actions, takes the template path, and `Basic Door B`'s values
+> overwrite everything the tuner wrote — before the player ever sees the door.
+>
+> Measured with the comparison anchored to a specific room, which is what earlier passes
+> lacked:
+>
+> ```
+> TEMPLATE  scratch_room          W z36    E z90    S z36
+> DRAFTED   scratch_room(Clone)002         E z36    S z36
+> ```
+>
+> The E Door is tuned to a 90° handle on the template and comes back at the stock 36°.
+> Four of our six template doors already carried exact `Basic Door B` values, which was
+> the same result showing and going unread.
+>
+> **The safety verification below was sound and answered a different question.** Writing a
+> sentinel into one door and re-reading two stock doors proved the tuning does not LEAK
+> across instances. It never tested whether the tuning SURVIVES, and a templated FSM
+> rebuilding on a fresh Init is what makes those two different questions.
+>
+> This is not fixable by moving when the tuner runs. Per-door values cannot coexist with a
+> template link across instantiation, so the replacement is a **split**, both halves of
+> which the importer already supports:
+>
+> - **the game's door** → ship a template STUB. ~220 bytes, always current, and identical
+>   in effect to what happens today since the template governs either way.
+> - **a custom door** → ship the panel document UNLINKED. ~22.6 KB with the author's values
+>   baked in, immune to Init. The only way per-door tuning reaches play.
+>
+> `DoorTuner` (282 lines), `AttachTemplate` and the four trait fields go with it. See
+> [`../../Documents/UnityExplorerClaude/games/blue-prince/doors-system.md`](../../Documents/UnityExplorerClaude/games/blue-prince/doors-system.md).
+
+The original reasoning, kept because the survey behind it is still correct:
+
 
 An author used to pick a door from eight stock template names. Surveying all eight
 showed the names promise a choice they do not deliver: **six of the seven hinged
