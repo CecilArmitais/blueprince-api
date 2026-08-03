@@ -636,6 +636,62 @@ by writing a sentinel into one door's tween and confirming two stock doors on th
 template were unaffected, then restoring. So per-door tuning is safe and does not
 retune the game's own doors.
 
+## Room gameplay containers — three systems our rooms currently opt out of
+
+Stock rooms carry three near-universal `_GAMEPLAY` children that are each a room's half of
+a game-wide system. Ours carry none, so a custom room silently opts out of all three. Full
+detail in
+[`room-anatomy.md`](../../Documents/UnityExplorerClaude/games/blue-prince/room-anatomy.md)
+§5c.
+
+### Trophies — the one that can actually break a run
+
+**108 of 108 stock rooms.** A trophy spawn point:
+
+```
+_GAMEPLAY / Trophies / ROOM TROPHY SPWN  [PlayMakerFSM]
+                       └── _CULL          <- the spawn transform
+```
+
+Driven by the **same `Begin` event as item spawning**, which we already send. The FSM makes
+the whole decision: `RoomsInHouse >= 45` for Full House, `TCount Explorers >= 110` for
+Explorers, each gated on a `Complete` flag on `Global Persistent`.
+
+**Omitting it is safe.** The completion flag is set by that FSM, so no marker means nothing
+runs, nothing is written, and the next drafted room that has one spawns the trophy instead.
+A custom room is simply not a candidate — no permanent loss, no stuck flag.
+
+> **But a HALF-BUILT marker permanently destroys a trophy.** The flags are set several
+> states before `PmtSpawn`. A marker without its `_CULL` child still sets
+> `Full House Complete = true`, and `PmtSpawn` falls back to `OrSpawnPosition = (0,0,0)` —
+> trophy consumed, spawned at the world origin, unreachable. **So this must be shipped
+> whole or not at all**, and the exporter should refuse a `Trophies` node whose
+> `ROOM TROPHY SPWN` lacks `_CULL` rather than shipping something that eats a trophy.
+
+The work is small — a marker, a child, and the stock FSM as a document — but it needs a
+live test that actually earns a trophy, which is a long-running playthrough rather than a
+probe.
+
+### X Marks the Spot — STRETCH
+
+**99 of 108.** The dig site for the treasure-map coffers: `Hole Trigger`, `Dig Trigger`,
+`Colliders`, `Hole`, `Floor`, plus a 2-state FSM. Both geometry states are authored and
+present, so the FSM is near-certainly swapping `Floor` for `Hole` when the room's drafted
+grid position matches the map. Mechanism not traced.
+
+Omitting it means a custom room can never be a dig site — a missing opportunity rather than
+a broken system, since the map presumably points elsewhere.
+
+### ART — STRETCH
+
+**52 of 108**, so the most optional of the three. The two-picture word puzzle: a pair of
+frames and a 1-state FSM. The puzzle needs each *location in the house* to show specific
+images, so the room must load art for **where it was drafted**, not for which room it is.
+Mechanism not traced.
+
+Worth noting the dynamic-by-position requirement is unusual and would be the interesting
+part to research — most room content is fixed to the room.
+
 ## Stretch goals
 
 ### Save-aware activation — persist IsActive, per save slot
