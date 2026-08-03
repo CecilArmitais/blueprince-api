@@ -42,11 +42,12 @@ builds and when.
 - **Schema 2** — five author-facing fields removed, four of them by DERIVING what an
   author used to type twice. Verified in game 2026-07-29: both rooms register, draft,
   place and walk, 21/21 suite, zero API errors
-- **Doors described by BEHAVIOUR** — one fixed template plus four continuous traits,
-  written into each door's own FSM copy. Verified 2026-07-29: every door reports
-  `5 tunable action(s) matched`, and a door asking for a handle that STAYS turned
-  (`handleReturnRotation == handleRotation`, which no stock template offers except by
-  deleting a state) wrote all three rotation sites and behaves that way in game
+- **Doors are three FSM template STUBS** — ~660 bytes, tracking the game's own templates
+  rather than freezing a copy. ⚠️ The four continuous traits this bullet used to claim
+  were REMOVED 2026-08-02: the writes landed and were verified, but a templated FSM
+  rebuilds from its template when the room is drafted, so none of it reached play. The
+  2026-07-29 verification checked that the writes did not LEAK between doors, which is a
+  different question from whether they SURVIVE
 - **Walkability measured, not synthesised** — the exporter casts 49 rays over the
   footprint against the room's own colliders instead of generating a floor slab
 - **Validation costs one scene scan, not 47** — the name-collision gate was walking
@@ -332,9 +333,10 @@ already express and the editor cannot yet ask for.
 ### Door UI should allow custom tuning, and generate the FSM
 
 The four door traits — `handleRotation`, `handleReturnRotation`, `openVolume`,
-`lockedVolume` — were removed from the runtime because they never reached play: a
+`lockedVolume` — were removed entirely because they never reached play: a
 templated FSM rebuilds from its template when the room is drafted, discarding anything
-written to the instance. They are still parsed and now warn that they are ignored.
+written to the instance. Removed rather than deprecated — this is pre-release, and a
+field that parses, validates and does nothing is worse than one that is absent.
 
 The capability itself is not gone, it moved. An **untemplated** panel FSM survives Init
 untouched, so per-door tuning works the moment the door ships its own document instead of
@@ -573,11 +575,12 @@ hierarchy on that side, and find what differs from a Closed side. Marker support
 **Depends on custom FSM support.** Everything a door does mechanically is in its FSM,
 so a door that moves differently needs an FSM we wrote.
 
-What the current design covers, without any of this: hinged doors, with author control
-over `handleRotation`, `handleReturnRotation`, `openVolume` and `lockedVolume`. That is
-enough to reproduce every stock hinged model including `port-door`'s valve wheel - see
-the survey in `room-anatomy.md`, which found six of the seven hinged templates
-mechanically identical.
+What the current design covers, without any of this: hinged doors on the stock
+`Basic Door B` template, with no per-door variation at all. The four traits that used to
+provide it were removed once measurement showed they never reached play — the survey in
+`room-anatomy.md` finding six of the seven hinged templates mechanically identical still
+holds, but reproducing that variety now needs an authored UNTEMPLATED panel FSM rather
+than trait fields. See *Editor UI refinement*.
 
 What it cannot do, and what this entry is for:
 

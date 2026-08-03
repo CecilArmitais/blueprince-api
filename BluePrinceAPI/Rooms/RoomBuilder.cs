@@ -447,8 +447,8 @@ namespace BluePrinceAPI
             // Per-door values cannot coexist with a template link across instantiation.
             // Reaching play needs an UNTEMPLATED FSM document, which the importer
             // supports today and the editor will generate; see ROADMAP, "Editor UI
-            // refinement".
-            WarnIgnoredDoorTraits(spec, def.Id);
+            // refinement". The four trait fields that fed it are gone from
+            // DoorDefinition entirely.
 
             // THE HINGE OFFSET LIVES IN THE MESH, not the transform. A stock
             // door's geometry is baked with bounds.center.x = +0.607 so that
@@ -688,36 +688,6 @@ namespace BluePrinceAPI
             return null;
         }
 
-        /// <summary>
-        /// The four door traits no longer do anything, and saying so is better than a
-        /// field that silently stopped working.
-        ///
-        /// They fed DoorTuner, whose edits are discarded when the room is drafted. Kept
-        /// rather than deleted so existing room definitions still load; the editor will
-        /// eventually turn them into a real, UNTEMPLATED panel FSM.
-        /// </summary>
-        private static void WarnIgnoredDoorTraits(DoorDefinition spec, string roomId)
-        {
-            if (spec == null) return;
-
-            var custom = "";
-            if (!Mathf.Approximately(spec.HandleRotation, 36f))
-                custom += $"handleRotation={spec.HandleRotation:F0} ";
-            if (!Mathf.Approximately(spec.HandleReturnRotation, 0f))
-                custom += $"handleReturnRotation={spec.HandleReturnRotation:F0} ";
-            if (!Mathf.Approximately(spec.OpenVolume, 0.015f))
-                custom += $"openVolume={spec.OpenVolume:F3} ";
-            if (!Mathf.Approximately(spec.LockedVolume, 0.5f))
-                custom += $"lockedVolume={spec.LockedVolume:F3} ";
-            if (custom.Length == 0) return;
-
-            Plugin.Logger?.LogWarning(
-                $"room '{roomId}': door traits are IGNORED and have been since they were "
-                + $"added ({custom.Trim()}). A templated FSM rebuilds from its template when "
-                + "the room is drafted, so per-door tuning never reached play. Support for "
-                + "this is planned as an authored, untemplated panel FSM - see ROADMAP, "
-                + "\"Editor UI refinement\".");
-        }
 
         /// <summary>
         /// A valid but empty Fsm. EMPTY ARRAYS, NOT NULL — assigning

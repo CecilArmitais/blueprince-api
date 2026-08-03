@@ -178,20 +178,6 @@ namespace BluePrinceAPI
                             "within 0.02.");
                     }
 
-                    // Handle rotation is unbounded by design - a valve wheel
-                    // legitimately spins 600 degrees - but a value that large on
-                    // a door the author thinks is ordinary is worth flagging.
-                    if (Mathf.Abs(door.HandleRotation) > 180f)
-                    {
-                        report.Warn("DOOR_HANDLE_ROTATION_LARGE",
-                            $"doors[{i}].handleRotation is {door.HandleRotation:F0} degrees.",
-                            "stock hinged doors all use 36. The only stock value near this is " +
-                            "port-door's 600, which spins a valve wheel rather than turning a knob.");
-                    }
-
-                    CheckVolume(report, i, "openVolume",   door.OpenVolume);
-                    CheckVolume(report, i, "lockedVolume", door.LockedVolume);
-
                     // Frame and handle meshes are OPTIONAL - 33 stock doors have
                     // no frame mesh at all - so silence when unset is correct.
                     // A name that does not resolve still warns, because that is
@@ -416,29 +402,6 @@ namespace BluePrinceAPI
                 "name, so a failure here means the game changed, not the room.");
         }
 
-        /// <summary>
-        /// A door volume. Negative is meaningless and above 1 is out of range for
-        /// an AudioSource, which clamps rather than complaining.
-        ///
-        /// Deliberately NOT warning on "very quiet": stock open volumes are 0.015
-        /// because the clips are loud and the game scales them hard, so a value
-        /// that looks like a mistake is the correct one.
-        /// </summary>
-        private static void CheckVolume(ValidationReport report, int index, string field, float value)
-        {
-            if (value < 0f)
-            {
-                report.Error("DOOR_VOLUME_NEGATIVE",
-                    $"doors[{index}].{field} is {value:F3}; volume cannot be negative.");
-            }
-            else if (value > 1f)
-            {
-                report.Warn("DOOR_VOLUME_ABOVE_ONE",
-                    $"doors[{index}].{field} is {value:F3}; AudioSource clamps to 1.",
-                    "the door works and sounds identical to 1.0. Stock values run " +
-                    "0.015 (open) to 1.0 (locked).");
-            }
-        }
 
         /// <summary>
         /// Wall configuration as an NSEW digit string: 0=Closed 1=Door 2=Window.

@@ -261,10 +261,9 @@ namespace RoomLab
             // Doors: a bad direction silently puts the door nowhere, and a
             // missing donor silently leaves the wall solid.
             total++; if (Expect("bad door direction",  d => d.Doors[0].Direction = "NE",       "DOOR_DIRECTION_INVALID")) passed++;
-            // Door templates are fixed constants now, so "author typed a bad
-            // template name" is unrepresentable and its case is gone. What an
-            // author CAN still get wrong is a volume.
-            total++; if (Expect("negative open volume", d => d.Doors[0].OpenVolume = -1f,       "DOOR_VOLUME_NEGATIVE")) passed++;
+            // Door templates are fixed constants and the four tuning traits are gone,
+            // so "bad template name" and "bad volume" are both unrepresentable now.
+            // Direction is the only door field an author can still get wrong.
 
             // Pool-compatibility warnings. These do NOT invalidate a definition
             // - the game is not known to enforce them - so they need their own
@@ -560,10 +559,6 @@ namespace RoomLab
                     Direction = d.Direction,
                     PlaceholderPanel = d.PlaceholderPanel,
                     PanelMaterial = d.PanelMaterial,
-                    HandleRotation       = d.HandleRotation,
-                    HandleReturnRotation = d.HandleReturnRotation,
-                    OpenVolume           = d.OpenVolume,
-                    LockedVolume         = d.LockedVolume,
                 });
             }
             return copy;
