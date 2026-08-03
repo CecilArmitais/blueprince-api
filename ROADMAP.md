@@ -330,6 +330,41 @@ than none.
 Authoring quality, as distinct from capability. Everything here is something the API can
 already express and the editor cannot yet ask for.
 
+### Door ROTATION must be validated at export — silent failure otherwise
+
+The game decides which side a door leads to from its **world Y rotation**, nothing else:
+`GetRotation(space: World).yAngle` into an FsmFloat, then `FloatCompare` against 180 / 270
+/ 0 / 90 at **tolerance 30** for North / East / South / West. See
+[`doors-system.md`](../../Documents/UnityExplorerClaude/games/blue-prince/doors-system.md).
+
+While the API generated doors this could not go wrong — `TryDoorPlacement` set the yaw from
+the declared side (N=180, S=0, E=270, W=90, which matches the game exactly). **An AUTHORED
+door can get it wrong, and the failure is silent.**
+
+The accepted bands are 330–30, 60–120, 150–210 and 240–300. The gaps between them —
+30–60, 120–150, 210–240, 300–330 — match *none* of the four compares, so the FSM falls
+through to `CHECK DOORS` or `Outerdraft`. No exception, no log, no visual difference at
+authoring time: just a door that is not a door on any side. **45° is squarely in a gap**,
+and 45° is what someone reaches for placing a door in a corner.
+
+So the exporter must:
+
+- **refuse** any `BpDoor` whose world yaw is not within ±30 of a cardinal, naming the
+  measured angle and the nearest valid one. An error, not a warning — the room would ship
+  broken in a way playtesting might not catch, since three of four doors could be fine.
+- **check the declared `Wall` against the actual yaw** if `Wall` is kept, since two sources
+  of truth that can disagree is worse than either alone. The alternative is to DERIVE the
+  side from rotation and drop the field: unlike position — where two doors nudged toward
+  one wall could both claim it — rotation bands are 90° apart and cannot overlap, so the
+  ambiguity that justified declaring it does not exist here.
+- prefer the game's own **±30 tolerance** over demanding exact multiples of 90. An author
+  eyeballing a rotation lands within tolerance easily, and rejecting 89.4° would be
+  inventing a stricter contract than the game has.
+
+Worth doing before the door prefab ships, not after: the prefab will be authored at a
+correct rotation, so every early room will look fine and the failure will first appear
+when someone rotates one.
+
 ### Door UI should allow custom tuning, and generate the FSM
 
 The four door traits — `handleRotation`, `handleReturnRotation`, `openVolume`,
