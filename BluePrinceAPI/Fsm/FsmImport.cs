@@ -454,10 +454,47 @@ namespace BluePrinceAPI
                 }
             }
 
+            // ── Unity message proxies ────────────────────────────────────
+            //
+            // An FSM does not receive OnTriggerEnter itself: PlayMakerFSM declares no such
+            // method. The message arrives through a SEPARATE component - PlayMakerTriggerEnter
+            // and friends - which forwards to the FSMs listed in its TargetFSMs. Round-tripping
+            // `handleTriggerEnter` alone therefore produced an FSM that looked correct and was
+            // deaf, which is worse than one that looks broken.
+            //
+            // PlayMaker wires this itself, and asking it to is far better than mapping 22 proxy
+            // types onto 25 flags by hand. Measured: destroying BOTH proxies on a live subject
+            // and calling this recreated both AND populated TargetFSMs on each.
+            //
+            // The latch is cleared first because the method is once-only. A freshly imported
+            // component has it false already, but that depends on Start() not having run yet,
+            // which is an ordering assumption rather than a guarantee.
+            try
+            {
+                var latch = component.GetIl2CppType().GetField(
+                    "eventHandlerComponentsAdded",
+                    Il2CppSystem.Reflection.BindingFlags.Instance
+                    | Il2CppSystem.Reflection.BindingFlags.Public
+                    | Il2CppSystem.Reflection.BindingFlags.NonPublic);
+                if (latch != null)
+                {
+                    Il2CppSystem.Object off = false;
+                    latch.SetValue(component, off);
+                }
+                component.AddEventHandlerComponents();
+            }
+            catch (System.Exception e)
+            {
+                result.Problems.Add(
+                    $"could not add Unity message proxies: {e.Message}. Trigger and collision "
+                    + "events will not reach this FSM.");
+            }
+
             // `enabled` decides whether this FSM runs at all - 113 components in this
             // game ship disabled - and AddComponent produces an ENABLED one, so a source
-            // that was off would otherwise come back running. Applied after the template
-            // so that linking cannot re-enable something the document said was off.
+            // that was off would otherwise come back running. Applied LAST, after the
+            // proxies are wired, so a disabled FSM still has its handlers in place for
+            // whenever something enables it.
             component.enabled = Flag(componentEl, "enabled", component.enabled);
         }
 

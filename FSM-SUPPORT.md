@@ -223,6 +223,55 @@ value read live, not merely by document bytes.
 > import takes the element type - but no measured content exercises one, and
 > `IgnoreEvents+EventType[]` exists. Recorded rather than claimed.
 
+### Unity message proxies: PlayMaker wires itself, if you ask it
+
+An FSM does not receive `OnTriggerEnter`. **`PlayMakerFSM` declares no such method** - only
+`Update`. The message arrives through a SEPARATE component, `PlayMakerTriggerEnter` and
+its siblings, which forwards to the FSMs in its `TargetFSMs` list.
+
+So round-tripping `handleTriggerEnter` was necessary and NOT sufficient, and the earlier
+"PRESERVED" verdict was measuring the wrong thing - comparing the flag proved the write
+landed, not that anything was connected to it.
+
+The fix is one line, and it is PlayMaker's own machinery rather than ours:
+
+```csharp
+component.AddEventHandlerComponents();
+```
+
+Measured, in this order, because each step changed the design:
+
+| question | answer |
+|---|---|
+| do the 206 `PlayMakerTriggerStay` hosts have a matching action? | **0 of 206 have an FSM at all** - dead components, empty `TargetFSMs`. The flag/proxy "mismatch" was noise, not a counterexample. |
+| do live proxies sit with their FSM? | yes - 249 of 250 `TriggerEnter` carry their own FSM and target only their own object |
+| does PlayMaker rebuild a destroyed proxy? | **no.** Latch reset + `Fsm` reassign, `enabled` toggle and explicit `Fsm.Init` all left it at 0 |
+| does `TargetFSMs` self-populate? | **no** - still empty a frame later, against a control reading 1 |
+| does `AddEventHandlerComponents()` populate it? | yes, 0 -> 1 |
+| does it CREATE missing components? | **yes** - both proxies destroyed, one call brought both back, `TargetFSMs=1` on each |
+| on an FSM needing none? | adds nothing |
+| called twice? | no duplicates |
+
+That last pair is why the call is unconditional: it is a no-op in every case where it is
+not needed.
+
+> **A subject that would have passed for the wrong reason.** Template linking, added
+> earlier the same day, incidentally fixed this for TEMPLATED FSMs - `SetFsmTemplate`
+> triggers an Init that wires handlers. The first verification picked a templated subject
+> and passed *without the fix present*. Split by template, the truth showed:
+>
+> ```
+> TEMPLATED    'Int Zone …'            after import: TriggerEnter, TriggerExit
+> UNTEMPLATED  'exiting from outside'  after import: <none>          <- DEAF
+> ```
+>
+> An authored FSM in a custom room is untemplated, so that is exactly the case that
+> mattered. Confirmed against the same subject before and after the deploy, changing only
+> the build.
+
+Coverage is unchanged by the addition: 245 of 255 sampled still import, 217
+byte-identical, the same ten deliberate refusals.
+
 ### Round-trip coverage, measured by DOING it: 96%
 
 Every gap in this file was found by censusing a population. A census cannot catch the
