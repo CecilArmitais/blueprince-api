@@ -254,6 +254,47 @@ paths named — the namespace cannot be ambiguous.
 Still scoped globally, and still fine: room `id`, `engineName`, `prefabName`. Those
 already fail loudly (`FindById` refuses; the validator catches live-scene collisions).
 
+### Custom rooms never cull, and the mechanism is unidentified — RESEARCH
+
+Stock rooms disable their renderers when the player is elsewhere. **Ours never do** —
+measured across every live room: `scratch_room`, `example_room` and `zelda_cave` sit at
+zero disabled renderers permanently, while stock clones cull their whole
+`Light Layer N` group.
+
+That is a per-room cost that scales with how many custom rooms a player has drafted, and
+we cannot fix it because **we do not know what performs the culling**.
+
+Seven candidates have been eliminated — full detail and evidence in
+[`room-anatomy.md`](../../Documents/UnityExplorerClaude/games/blue-prince/room-anatomy.md):
+
+| ruled out | how |
+|---|---|
+| PlayMaker on `_CULLABLE` | 43 of 48 live nodes have no FSM |
+| `Room.ClearRoomMeshes` | tested live — nulls meshes, leaves `renderer.enabled` alone |
+| `CullableEntity` / `DistanceCullingManager` | 1120 instances, all on `GRASS` |
+| `Culler` / `CullingContainer` | none in a room or its ancestors |
+| `BPSetChildrenInvisible` | all 206 on objects named `Paths` |
+| `LODGroup` | zero in any drafted room |
+| any PlayMaker action | 0 across 12157 FSMs |
+
+What is known: something sets `Renderer.enabled` directly, holds renderer references rather
+than walking the hierarchy (an object moved between containers keeps toggling), never
+touches colliders, and operates on the `Light Layer N` group as a unit.
+
+**Leading hypothesis, untested:** the `_Combined Mesh [Layer 1 - …]` objects are
+runtime-merged geometry, and a mesh combiner disables each source renderer once baked.
+That predicts TWO mechanisms — sources off permanently at combine time, combined meshes
+toggled dynamically — which would explain why room-wide renderer counts never made sense.
+
+**The Bridge is the wrong instrument for the rest.** Every reachable angle has been tried.
+The next step is decompiling `Assembly-CSharp` offline and searching for writes to
+`Renderer.enabled` — a different tool and a bigger job, which is why this is research
+rather than a task.
+
+Worth knowing before it becomes urgent: the cost is invisible until someone drafts a
+manor full of custom rooms, at which point it presents as a general performance complaint
+with no obvious cause.
+
 ## Deferred
 
 ### Dead-end AUTOMATION stops at the markers — decided, not pending
@@ -671,6 +712,33 @@ A custom room is simply not a candidate — no permanent loss, no stuck flag.
 The work is small — a marker, a child, and the stock FSM as a document — but it needs a
 live test that actually earns a trophy, which is a long-running playthrough rather than a
 probe.
+
+### A&A Culling — the ElectroMagnet and Metal Detector trigger — STRETCH
+
+**Every stock room, and the name is a lie.** Despite it, `A&A Culling` has nothing to do
+with culling: it is a single `BoxCollider` trigger volume carrying an FSM that runs the
+two proximity items.
+
+```
+TriggerEvent(collideTag='Player Core')
+  -> GetFsmGameObject  Global Manager / 'Inv PickedUp'
+  -> ArrayListContains  do you hold the ElectroMagnet? the Metal Detector?
+  -> ArrayListFindGameObjectsByTag(tag='metal'), sort by distance
+  -> either 'magnet fly' (pull metal toward the player) or light the detector panel
+```
+
+So a custom room **silently disables both items inside it**. Walk in holding the
+ElectroMagnet and nothing is pulled; the Metal Detector never registers. Nothing errors —
+the items simply stop working in that room, which is the kind of bug a player reports as
+"the detector is broken" rather than "your room is missing a trigger".
+
+Cheap to add compared with the others: one `BoxCollider` sized to the room and one FSM
+document. No markers, no per-room content. Worth doing before X Marks the Spot or ART, and
+arguably before Trophies given the cost/benefit — a player carrying a metal detector will
+notice immediately, where a trophy spawn simply defers to the next room.
+
+Note the objects it hunts are found **by the `metal` tag**, so any custom room shipping
+metal-detectable content has a second dependency on tags surviving the bundle.
 
 ### X Marks the Spot — STRETCH
 
