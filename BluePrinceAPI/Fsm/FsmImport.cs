@@ -444,13 +444,29 @@ namespace BluePrinceAPI
                     // actions or variables in this document is discarded. Worth saying
                     // out loud, because the import reports success either way and the
                     // difference only shows up the next time the FSM initialises.
-                    var warning =
-                        $"FsmImport: '{name}' linked to template '{templateName}'. The template "
-                        + "governs the graph from its next Init, so the states, actions and "
-                        + "variables in this document are SUPERSEDED. Remove component.template "
-                        + "to import a self-contained copy instead.";
-                    result.Notes.Add(warning);
-                    Plugin.Logger?.LogWarning(warning);
+                    //
+                    // Only when there is something to discard, though. A TEMPLATE STUB -
+                    // the ~220-byte document that names a template and carries no graph of
+                    // its own - is the intended way to ship a templated FSM, and warning
+                    // that its zero states are SUPERSEDED, then advising the author to
+                    // remove the very field the stub exists for, is advice pointing the
+                    // wrong way. Nine of those fired on one room's three doors.
+                    if (CarriesGraph(root))
+                    {
+                        var warning =
+                            $"FsmImport: '{name}' linked to template '{templateName}'. The template "
+                            + "governs the graph from its next Init, so the states, actions and "
+                            + "variables in this document are SUPERSEDED. Remove component.template "
+                            + "to import a self-contained copy instead.";
+                        result.Notes.Add(warning);
+                        Plugin.Logger?.LogWarning(warning);
+                    }
+                    else
+                    {
+                        result.Notes.Add(
+                            $"FsmImport: '{name}' is a template stub; the graph comes from "
+                            + $"template '{templateName}'.");
+                    }
                 }
             }
 
@@ -513,9 +529,24 @@ namespace BluePrinceAPI
         {
             if (!root.TryGetProperty("settings", out var s) || s.ValueKind != JsonValueKind.Object)
             {
+                // Say what is actually true. This note used to read "(schema 1)" for any
+                // document missing the block, inferred from the absence rather than read
+                // from the document - so a schema-2 template stub, which legitimately has
+                // no settings to carry, was reported as schema 1. A diagnostic that
+                // guesses the version is worse than one that omits it.
+                var declared = DeclaredSchema(root);
+
+                // A stub delegates its settings to the template along with everything
+                // else, so there is nothing here to report at all.
+                if (!string.IsNullOrEmpty(Text(Component(root), "template")) && !CarriesGraph(root))
+                    return;
+
                 result.Notes.Add(
-                    "document has no 'settings' block (schema 1); Unity message handling "
-                    + "left at PlayMaker's defaults");
+                    declared >= 2
+                        ? $"document declares schema {declared} but has no 'settings' block; "
+                          + "Unity message handling left at PlayMaker's defaults"
+                        : "document has no 'settings' block (schema 1); Unity message handling "
+                          + "left at PlayMaker's defaults");
                 return;
             }
 
@@ -1572,6 +1603,42 @@ namespace BluePrinceAPI
                && el.TryGetProperty(name, out var v)
                && v.ValueKind == JsonValueKind.String
                 ? v.GetString() : null;
+
+        /// <summary>
+        /// The document's `component` block, or an Undefined element when it has none.
+        /// Every reader here tests ValueKind first, so Undefined reads as absent.
+        /// </summary>
+        private static JsonElement Component(JsonElement root)
+            => root.ValueKind == JsonValueKind.Object
+               && root.TryGetProperty("component", out var v)
+               && v.ValueKind == JsonValueKind.Object
+                ? v : default;
+
+        /// <summary>The version the document DECLARES, or 1 when it declares none.</summary>
+        private static int DeclaredSchema(JsonElement root)
+            => root.ValueKind == JsonValueKind.Object
+               && root.TryGetProperty("schema", out var v)
+               && v.ValueKind == JsonValueKind.Number
+                ? v.GetInt32() : 1;
+
+        /// <summary>
+        /// Does this document carry a graph of its own, or is it a TEMPLATE STUB that
+        /// only names one? The distinction decides whether "the template supersedes
+        /// this document" is a real warning or noise: a stub has nothing to supersede.
+        /// </summary>
+        private static bool CarriesGraph(JsonElement root)
+        {
+            if (root.ValueKind != JsonValueKind.Object) return false;
+
+            var keys = new[] { "states", "variables", "events", "globalTransitions" };
+            for (var i = 0; i < keys.Length; i++)
+                if (root.TryGetProperty(keys[i], out var v)
+                    && v.ValueKind == JsonValueKind.Array
+                    && v.GetArrayLength() > 0)
+                    return true;
+
+            return false;
+        }
 
         private static int Int(JsonElement el, string name)
             => el.ValueKind == JsonValueKind.Object

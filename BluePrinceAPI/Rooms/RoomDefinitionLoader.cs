@@ -23,6 +23,13 @@ namespace BluePrinceAPI
             AllowTrailingCommas         = true,
         };
 
+        /// <summary>Same leniency as <see cref="Options"/>, for raw document peeks.</summary>
+        private static readonly JsonDocumentOptions DocumentOptions = new JsonDocumentOptions
+        {
+            CommentHandling     = JsonCommentHandling.Skip,
+            AllowTrailingCommas = true,
+        };
+
         /// <summary>
         /// Parse a definition from JSON text. Returns null and logs on failure -
         /// a malformed definition is an authoring mistake to report, not an
@@ -128,6 +135,48 @@ namespace BluePrinceAPI
         }
 
         /// <summary>
+        /// True when a bundled text asset is one of the NON-room documents a room
+        /// bundle legitimately carries: an FSM document or an array-list document.
+        ///
+        /// This has to be a positive test on the intruder, because the room-shaped
+        /// test cannot reject them. <see cref="RoomDefinition.PrefabName"/> derives
+        /// from <see cref="RoomDefinition.Id"/>, which <see cref="FromBundle"/>
+        /// defaults to the text asset's own name - so it is never empty. And
+        /// <see cref="RoomDefinition.EngineName"/> derives from Name, which every
+        /// FSM document also carries (<c>"name": "FSM"</c>). Both came out
+        /// non-empty, so an FSM document passed for a room and was then reported as
+        /// a failed registration: five [Error] lines per launch for entirely correct
+        /// input, saved from registering a phantom room only by POOLS_EMPTY.
+        ///
+        /// The families are told apart by their version key, which does not
+        /// collide: a room manifest carries <c>schemaVersion</c>, an FSM or
+        /// array-list document carries <c>schema</c>.
+        /// </summary>
+        private static bool IsNonRoomDocument(string json)
+        {
+            if (string.IsNullOrWhiteSpace(json)) return false;
+
+            try
+            {
+                using (var doc = JsonDocument.Parse(json, DocumentOptions))
+                {
+                    var root = doc.RootElement;
+                    if (root.ValueKind != JsonValueKind.Object) return false;
+
+                    // An explicit room manifest wins, whatever else it carries.
+                    if (root.TryGetProperty("schemaVersion", out _)) return false;
+                    return root.TryGetProperty("schema", out _);
+                }
+            }
+            catch
+            {
+                // Malformed text is not our call to diagnose here - let the room
+                // parser report it with its own message.
+                return false;
+            }
+        }
+
+        /// <summary>
         /// Load every room manifest found in loaded bundles. A bundle is
         /// self-describing: the consumer does not need to know the manifest's
         /// name in advance.
@@ -139,6 +188,22 @@ namespace BluePrinceAPI
 
             for (var i = 0; i < names.Count; i++)
             {
+                // Reject the bundle's FSM and array-list documents BEFORE parsing
+                // them as rooms. Done after the fact it is too late: the parse
+                // succeeds, the room-shaped test passes, and registration fails
+                // loudly on a document that was never a room.
+                if (IsNonRoomDocument(BundleLoader.FindText(names[i])))
+                {
+                    // Say so. Silence here would strand an author whose manifest
+                    // happens to carry a 'schema' key with no way to see why their
+                    // room never loaded.
+                    Plugin.Logger?.LogInfo(
+                        $"text asset '{names[i]}' declares 'schema', so it is an FSM or "
+                        + "array-list document, not a room manifest; skipped. (A room "
+                        + "manifest declares 'schemaVersion'.)");
+                    continue;
+                }
+
                 var def = FromBundle(names[i]);
 
                 // A TextAsset that is not a room manifest is not an error - a
