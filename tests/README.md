@@ -1,0 +1,58 @@
+# Tests
+
+These are **not** a compiled test project. They exercise a live game through the Bridge
+plugin's `eval` op, because that is the only place a `PlayMakerFSM` can actually be built,
+imported and read back.
+
+## Running
+
+The game must be running **and focused** — Unity stops ticking unfocused and the
+main-thread dispatcher stops draining, so a hang here usually means the window lost focus
+rather than that anything is wrong.
+
+Send the file's contents through Bridge's `eval` op. The suite returns a single string;
+split it on `|` for one line per check. It ends with either `ALL CHECKS PASSED` or
+`FAILURES: n` followed by one line per failure.
+
+The suite needs a **`scratch_room`** under `BluePrinceAPI Room Templates` as a host to
+import onto. It cleans up after itself: every component it adds is destroyed at the end of
+each check.
+
+## What is here
+
+| file | covers |
+|---|---|
+| `fsm_regression.cs` | FSM export/import round-trip: coverage, proxies, `enabled`, template link, byte-identity control |
+
+## Why it looks like this
+
+Until 2026-08-02 there was no suite in the repo at all — verification lived in scratchpad
+snippets that died with the session, so each pass re-derived its own checks and nothing
+accumulated. Every check in `fsm_regression.cs` exists because a specific bug shipped.
+
+**Byte-identity does most of the work.** Export, import, re-export, compare: that polices
+every field the format carries, which is why the suite does not separately re-verify
+`maxLoopCount`, `showInInspector`, the settings block or the enum and asset encodings.
+Drop any of them in a refactor and R6 goes red by itself.
+
+**R3–R5 exist because byte-identity is blind to exactly three things:**
+
+- **Unity message proxies.** They live on the GameObject and are deliberately not in the
+  document, since PlayMaker owns them. `AddEventHandlerComponents()` could regress and the
+  document would still round-trip perfectly.
+- **`component.enabled`**, on any subject that happens to be enabled anyway.
+- **the template link**, which is excluded from byte-identity by design — a linked copy
+  matches the *template*, while the document recorded the *source*.
+
+**Subjects are pinned by the property under test, never taken first-come.** R3 requires an
+*untemplated* trigger FSM: `SetFsmTemplate` triggers an Init that wires handlers, so a
+templated subject passes that check whether or not the code works. It did exactly that
+once, passing before the fix existed.
+
+## What no test here can catch
+
+If the **exporter** loses a field, the importer reads back the same wrong thing and every
+check agrees — that is how `RawEnum` survived six phases and 4248 unexportable FSMs. The
+defence is a periodic audit of the object model against the format (see
+[`../FSM-SUPPORT.md`](../FSM-SUPPORT.md), *The fidelity audit*), repeated when the game
+updates. That is a review, not a test, and it is the one that has found the most.
