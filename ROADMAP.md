@@ -1072,6 +1072,33 @@ door panels, coins and gems are NOT in the rooms containers.
 
 ---
 
+## Keeping this file honest
+
+Added 2026-08-04, after a full read turned up nine stale or wrong entries — **five of
+them survivors of corrections made elsewhere in the same file.** A correction lands in
+one section and the claims that depended on it keep standing: a summary list, a
+*Not yet established* bullet, a cross-reference, a conclusion three sections down. The
+`BpItem` design outlived its replacement by three sections; `item-spawning.md` still
+called `Begin` its largest gap long after the section above it named the sender.
+
+Two practices, and the second matters more than it looks:
+
+- **After writing a correction, grep for the superseded claim's key terms** — in that
+  file and its siblings. The wrong copy rarely sits next to the right one, which is
+  exactly why reading around the edit does not find it.
+- **Fix documentation at the point of use, while the evidence is in hand.** When work
+  touches an area, correct what that work disproves, then stop. Do not sweep
+  speculatively.
+
+The reason for the second is the failure mode it avoids. A sweep conducted from memory
+"corrects" things that were right — and a confidently rewritten wrong claim is worse
+than a stale one, because the staleness marker is gone. Every correction in this pass
+was anchored to something measured that day; where it was not, the entry was flagged as
+scope-limited rather than rewritten. `Doors are described by BEHAVIOUR` was left in
+place with a past-tense note for that reason: the survey behind it is still sound, and
+rewriting it from recollection would have risked losing a good survey to fix a verb
+tense.
+
 ## Abandoned
 
 - **Reusing a stock room's Addressables mesh data for a custom room.** Registers fine,
