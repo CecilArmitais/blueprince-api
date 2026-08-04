@@ -653,9 +653,10 @@ and the measurement summary in [`FSM-SUPPORT.md`](FSM-SUPPORT.md). In short:
 - Guaranteed spawns (Nook's key) are an unconditional `PmtSpawn` upstream of the
   luck-driven draw, which is why luck cannot suppress them.
 
-A `BpItem` marker therefore maps cleanly onto a `<ITEM> SPWN` transform plus a
-`PmtSpawn` in generated FSM JSON, with no `copyTo` needed — the item is bound to the
-pool, never copied, and the marker is the author's own object.
+The item is bound to the pool and never copied, so no `copyTo` is needed, and the
+marker is the author's own object. (This paragraph previously concluded that a `BpItem`
+marker was the answer; see the superseding entry above for why the authoring half went
+a different way.)
 
 > **ITEM SPAWNING WORKS FROM A CUSTOM ROOM — verified in game 2026-08-02.** One FSM
 > on `example_room`'s root, three states, one `PmtSpawn`. Drafted twice: the FSM
@@ -751,15 +752,29 @@ author the thing they actually want — seeing their room furnished while they b
 It also makes placement judgeable: an item's real size tells you whether it is inside a
 bench.
 
-The groundwork exists. [`reading-game-bundles-in-unity-editor.md`](../../Documents/UnityExplorerClaude/research/reading-game-bundles-in-unity-editor.md)
-establishes that the game's bundles load in the Editor, that meshes come back fully
-readable, and — critically — how to keep **display only** a structural property rather
-than a promise: reference game assets by string, resolve at Editor load, never
-`CreateAsset` them into the project, and strip the reference component at export with
-the same pass that strips authoring markers.
+The groundwork partly exists. [`reading-game-bundles-in-unity-editor.md`](../../Documents/UnityExplorerClaude/research/reading-game-bundles-in-unity-editor.md)
+establishes how to keep **display only** a structural property rather than a promise:
+reference game assets by string, resolve at Editor load, never `CreateAsset` them into
+the project, and strip the reference at export with the same pass that strips authoring
+markers.
 
-Out of scope for now, and deliberately: it is authoring comfort, not capability. Items
-work without it.
+> **The loading half does NOT work as that document describes it — corrected
+> 2026-08-04.** It reads AssetBundles, and item art is not in one. The 61 pickup
+> prefabs' 117 meshes are in `sharedassets2.assets` with their vertex data in
+> `sharedassets2.resource`, and their materials there and in `resources.assets` — all
+> plain SerializedFiles (format 22, `6000.0.58f2`), which `AssetBundle.LoadFromFile`
+> rejects outright. A third-party reader is required. See that document's *Not
+> everything is in a bundle*.
+>
+> Also note the two `Bequest_v20` shaders will not resolve outside the game, so previews
+> render magenta unless substituted, and meshes ship in base/`OUT_` outline pairs — a
+> preview needs only the base half.
+
+This is now folded into *Item authoring* above, where it is prerequisite 1 and gates the
+preview only, not the generation. Kept here because the argument for drawing the item
+rather than writing a validation rule is the reason the preview is worth building at
+all: it is self-explaining, and it makes placement judgeable — an item's real size tells
+you whether it is inside a bench.
 
 ### Window support — research first
 
