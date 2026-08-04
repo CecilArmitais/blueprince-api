@@ -54,6 +54,18 @@ builds and when.
   143k transforms twice per validation, 23 validations per launch, ~10 s. A single
   name census answers all of them: measured 352 ms, one build per scene, 21/21 suite
   still passing. Nothing was cut
+- **The authored prefab IS the room root** — no wrapper, no generated doors, no
+  generated dead-end markers. `RoomBuilder` 993 → 585 lines. Doors, dead ends and the
+  item rig are authored content the exporter ships untouched
+- **Items spawn from a custom room through the stock pipeline** — rig at
+  `_GAMEPLAY/_Pickup Items` with its `Room Pickups` proxy and `<ITEM> SPWN` markers,
+  reached by a root relay sending `Begin` by direct reference, as all eleven surveyed
+  stock room roots do. Three items instantiated at their markers, verified by the
+  clones rather than by the FSM's own state
+- **Tags survive the bundle** — but only because the authoring project's TagManager
+  now mirrors the game's, table order included. A tag serialises as an INDEX, so a
+  mismatched table silently re-tags every authored object; `Blue Prince ▸ Sync Tags and
+  Layers from Game` reads the real table off `globalgamemanagers` and reports drift
 
 ---
 
@@ -85,8 +97,12 @@ why, because two items were closed by a design decision rather than by being bui
    `RemoveImmediately` does.
 3. ~~**Manifest and `AddRoom(bundlePath)`**~~ — **DONE.** A room ships as one bundle
    carrying its manifest, meshes, textures, materials and prefab. Multi-room bundles
-   work: every TextAsset is scanned and anything with `engineName`/`prefabName` is
-   accepted.
+   work: every TextAsset is scanned, and one declaring `schemaVersion` is taken as a
+   room. **Amended 2026-08-04:** the original gate accepted "anything with
+   `engineName`/`prefabName`", which admitted every FSM document in the bundle — those
+   are derived properties that fall back to the text asset's own name, so they were
+   never empty. Documents declaring `schema` (FSM and array-list) are now rejected
+   first.
 4. ~~**Room geometry beyond doors**~~ — **DONE via prefab shells**, which carry
    arbitrary authored hierarchy with transforms intact.
 5. ~~**The special-cased floor**~~ — **removed, not fixed.** It was the last piece of
@@ -163,7 +179,9 @@ colliding with every other v1 room — a loud failure is strictly better.
 > `DoorTuner` (282 lines), `AttachTemplate` and the four trait fields go with it. See
 > [`../../Documents/UnityExplorerClaude/games/blue-prince/doors-system.md`](../../Documents/UnityExplorerClaude/games/blue-prince/doors-system.md).
 
-The original reasoning, kept because the survey behind it is still correct:
+The original reasoning, kept because the survey behind it is still correct. **Read the
+rest of this section in the past tense** — `DoorTuner`, `AttachTemplate` and the four
+trait fields no longer exist, so the present-tense claims below describe deleted code:
 
 
 An author used to pick a door from eight stock template names. Surveying all eight
@@ -195,7 +213,18 @@ pick that guessed wrong would rotate the *panel* 36° — a door stuck ajar, wit
 logged. `DoorTuner` reports every field it writes, before and after, and warns loudly
 when it matches nothing.
 
-## Next up — the exporter
+## Next up — the exporter — ✅ BUILT
+
+> **The exporter exists and is the standard build step.** `Blue Prince ▸ Export Selected
+> Room` in the RoomTools package: clone, derive, strip, emit, build. Everything below is
+> the original proposal, kept because the reasoning still holds — except point 3's second
+> half. Items did **not** become placement markers converted into manifest entries; the
+> item work went the other way, to authored objects and generated FSMs, for the reasons
+> in *Item authoring* above. Doors did become `doors[]` records read off transforms,
+> exactly as proposed.
+>
+> The "two sources of truth" complaint below is also resolved for door placement, which
+> is now derived off the transform rather than retyped.
 
 **A room mod keeps its own DLL.** An earlier draft floated making the API scan a folder
 so a mod could be a bundle with no code. That is wrong for this project: almost every
@@ -302,9 +331,21 @@ with no obvious cause.
 Two different things share the name, and only one is automated:
 
 - **Dead-end MARKERS** — the `<DIR> DeadEnd` objects on every side that is not a door,
-  carrying the `deadend` tag a neighbour's `FindClosest` searches for. **Automated.**
-  They are derivable from the wall configuration with no judgement involved, and
-  omitting one leaves a neighbouring doorway opening into a wall.
+  carrying the `deadend` tag a neighbour's `FindClosest` searches for.
+  ~~**Automated.** They are derivable from the wall configuration…~~
+  **NO LONGER AUTOMATED — changed 2026-08-04.** `AddDeadEndMarkers`, `MaybeDeadEnd` and
+  `DeadEndTag` were removed with the hierarchy collapse. Markers are now authored under
+  `_GAMEPLAY/DeadEnds` and exported like any other object, which is the same move doors
+  made. Omitting one still leaves a neighbouring doorway opening into a wall, and the
+  failure still shows on the NEIGHBOUR, so this is a candidate for an export
+  validation — derivable from the wall configuration is an argument for *checking*, not
+  for generating.
+
+  > The tag cannot be reinstated at runtime as a fix, and this is the part worth
+  > remembering: a tag serialises as an INDEX into the authoring project's TagManager.
+  > It survives only because that table now matches the game's, via
+  > **Blue Prince ▸ Sync Tags and Layers from Game**. Before the match, an authored
+  > `deadend` arrived in game as `SYSTEM`.
 - **Dead-end ROOMS** — one door, no other exits, and `DEADEND LIST` membership.
   **Deliberately NOT automated.** A room's shape and its pool membership are an
   authoring decision, and inferring "you have one door, so you must want DEADEND LIST"
@@ -692,7 +733,28 @@ surveyed stock room roots use, a single `SendEvent` with `sendToChildren: false`
 name lookup. On the drafted clone the relay reached `Done`, the rig reached `Complete!`,
 and three items instantiated at their markers.
 
-### Collapse the room hierarchy - stop wrapping, stop assembling
+### Collapse the room hierarchy - stop wrapping, stop assembling — ✅ DONE 2026-08-03
+
+> **BUILT.** `CreatePrefab` now instantiates the authored prefab AS the room root
+> (`db1bc0e`), and `RoomBuilder` went 993 → 585 lines: `AddShell`, `AddDoors`,
+> `TryDoorPlacement`, `AddDeadEndMarkers`, `MaybeDeadEnd`, `BuildDoor`, `AttachFsmStub`,
+> `ApplyMaterial`, `PrimitiveCube` and `DeadEndTag` are all gone. Doors and dead ends are
+> authored content the exporter passes through. Verified live: 11 FSM entries installed
+> on the authored hierarchy, all door template stubs rebuilding to full graphs, and the
+> game's own shared-door logic pruning a redundant door from the drafted clone.
+>
+> **One prediction below was wrong, and it is the interesting part.** The plan said
+> `Begin` would land on the author's own FSM so "no relay is needed and `example_room`'s
+> hand-authored one can go". The relay stayed — because `Go Items Random` moved to
+> `_GAMEPLAY/_Pickup Items` to match stock layout, so `Begin` on the root still has to be
+> forwarded one level down. Collapsing the wrapper removed the need for a relay to reach
+> the *room*; it did not remove the need to reach the *rig*. The relay was rewritten to
+> the stock form — one `SendEvent` by direct reference — rather than deleted.
+>
+> One regression caught during the change, worth keeping: `Instantiate` copies
+> `activeSelf`, which the deleted code used to force. It failed only on the SECOND draft
+> and was found because the change was reviewed for what it removed, not just tested for
+> what it added (`6bbac17`).
 
 `CreatePrefab` builds an empty root and instantiates the authored prefab INTO it as a
 child, renamed "Shell". Everything about that is vestigial.
@@ -707,6 +769,11 @@ from a measurement.
 > Caveat: PlayMaker data only. Compiled C# could still do a `transform.Find` and that is
 > unverified. Every door lookup measured is relative and local, so the risk reads low,
 > but this is an absence-of-evidence result on that half.
+>
+> **Update 2026-08-03:** the collapse shipped and rooms draft, place, walk and spawn
+> correctly, so the wrapper-removal half of this risk did not materialise. `_GAMEPLAY`
+> and `_DOORS` still exist as authored content, so the "does C# read those paths"
+> question is untouched — it was simply never the level we removed.
 
 Only two things genuinely cannot ship in a bundle:
 
@@ -985,9 +1052,23 @@ by the same pass that strips authoring markers — so no game-owned asset can re
 distributed bundle. The tool ships no game data; it points at the user's own install.
 
 **Known limit:** room meshes are baked per lighting layer, not per prop. Individual
-door panels, coins and gems are NOT in the rooms containers. Where they live is
-unverified — the `atelier` / `underground` / `estateterrains` bundles and
-`resources.assets` are the places to look.
+door panels, coins and gems are NOT in the rooms containers.
+
+> ~~Where they live is unverified — the `atelier` / `underground` / `estateterrains`
+> bundles and `resources.assets` are the places to look.~~
+>
+> **ANSWERED 2026-08-04, and it narrows this entry's scope.** They are in **no bundle at
+> all**. The 61 pickup prefabs' 117 meshes are in `sharedassets2.assets` (117/117, all
+> names checked rather than sampled) with vertex data in `sharedassets2.resource`;
+> materials are 17/19 there and 2 in `resources.assets`. Both are plain
+> **SerializedFiles** — format 22, `6000.0.58f2`, no `UnityFS` magic — which
+> `AssetBundle.LoadFromFile` rejects outright.
+>
+> So "VERIFIED, ships with the exporter" holds for **Addressables room geometry**, which
+> is what was tested, and not for item art. Reaching props needs a third-party
+> SerializedFile reader. The guess list above was wrong about the bulk of it because it
+> assumed everything ships through Addressables; which container an asset lands in is a
+> property of how the game was built, not of what the asset is.
 
 ---
 
