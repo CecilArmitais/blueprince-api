@@ -515,16 +515,127 @@ Unverified and worth checking first: whether a built-in `Animator` plus an
 rather than a game type, so it might — and if it does, it is a much larger capability
 than a flipbook for no extra work.
 
-### Item placement in a room — the next exporter case, and not built
+### Item authoring — two menu actions, and what each has to generate
 
-Rooms can ship geometry. They cannot ship ITEMS: a coin, a gem, a key, or a sword on a
-pedestal. An author wants to position one visibly, in context, but an item is a manifest
-entry rather than geometry, which is precisely the split the exporter exists to bridge —
-the same pattern already working for doors, where a marker becomes a `doors[]` record
-read off its transform.
+> **Supersedes the `BpItem` marker design.** That entry predates the hierarchy collapse
+> and assumed items were manifest records the API rebuilt at import — the same model we
+> then removed from doors, which now ship as authored content the exporter passes
+> through untouched. A marker stripped into a `placements[]` record would walk that back
+> for the one system where authored FSM documents already round-trip losslessly. The
+> runtime findings from that entry are kept below; the authoring half is replaced.
 
-So the authoring half is a solved shape: a `BpItem` marker, stripped at export, becoming
-a placement record.
+Items are authored, not declared. Two menu actions, both of which create real objects in
+the room and generate the FSM support the first time it is needed:
+
+| action | creates | goes in |
+|---|---|---|
+| **Add Item** | `UNTYPED (ITEM)` — a guaranteed spawn | an FSM state with one `PmtSpawn` |
+| **Add Random Item Spawn** | `UNTYPED SPWN` — a draw candidate | the rig, plus a candidate entry |
+
+Selecting either marker offers an **item type picker**; choosing a type renames the
+marker and rewrites its one entry, replacing whatever the previous type contributed.
+
+#### The two paths are different mechanisms, and the picker's list differs between them
+
+Established in
+[`item-spawning.md`](../../Documents/UnityExplorerClaude/games/blue-prince/item-spawning.md):
+
+- **Guaranteed** — an unconditional `PmtSpawn` upstream of the luck handshake, holding
+  two direct object references (the pooled item, the marker transform). It never reads
+  `PreSpawn`, `Room Pickups` or `TempArray`, and **the `<ITEM> SPWN` naming contract does
+  not apply** — the marker is found by reference, so its name is ours to choose. Hence
+  `(ITEM)` rather than a suffix the game would read.
+- **Random** — the marker name **is** the runtime contract, via
+  `GetName` → `BuildString(+" SPWN")` → `FindChild(UseOwner)`. Rename it and the spawn
+  silently stops working.
+
+The candidate set for the random draw has **two sources**, and this is what the picker
+has to model:
+
+```
+TempArray = ArrayListIntersect(PreSpawn, 'Room Pickups')      <- unique items, the proxy
+          + a chain of ArrayListAdd states                    <- stackables, IN THE FSM
+```
+
+So a **unique** item becomes a `Room Pickups` prefill entry, while a **stackable** —
+coins, gems, fruit, `KEY A`-`KEY E` — must become an `ArrayListAdd` state appended after
+the intersect, because the proxy cannot express it. One menu action, two different
+outputs, chosen by which list the item belongs to. A generated rig that emits only the
+proxy can never drop a coin no matter what the picker offers.
+
+Both use `pool:Pickup/<NAME>` references, which resolve to the same objects `PreSpawn`
+holds — measured over 223 prefill entries in 40 stock proxies, and the reason our own
+`example_items_proxy.json` draws correctly.
+
+#### Generation, and the co-location it has to respect
+
+First item in a room creates `_GAMEPLAY/_Pickup Items` carrying `Go Items Random` and the
+`Room Pickups` proxy, and points the root relay at it. Three things are then bound
+together by `UseOwner` and must stay together — the generator gets this right for free,
+which is most of the argument for generating rather than documenting:
+
+| what | bound by |
+|---|---|
+| `Room Pickups` proxy | `ArrayListIntersect(gameObjectTwo: UseOwner, …)` |
+| `<ITEM> SPWN` markers | `FindChild(UseOwner, …)`, direct children only |
+
+Both fail silently when separated: `PmtSpawn.failEvent = FINISHED` routes a failed spawn
+to the next drop state, so the rig still reaches `Complete!` with nothing on the floor.
+
+#### Scoping the passive handler
+
+The editor watches for `(ITEM)` and `SPWN` in transform names, but only inside
+`_Pickup Items` — `SPWN` is not exclusive to items (`ROOM TROPHY SPWN`, `ANGEL SPWN`),
+and trophies in particular must not look editable, since a half-built trophy marker
+causes permanent loss. A **valid item directories** setting lets advanced users add
+their own: rooms like Great Hall run 16 spawn nodes on subwall drops, and an author
+writing a custom rig should not be blocked by a validator built for the standard shape.
+Warn there, do not refuse.
+
+#### `UNTYPED` is an export ERROR, not a warning
+
+`UNTYPED SPWN` matches no pooled name, so `FindChild` returns null, `PmtSpawn` gets a
+null transform, and `failEvent = FINISHED` makes it look like a success. Same silent
+class as the door-rotation gap above.
+
+#### Preview
+
+Draw the item's mesh and material at the marker, always, not only when selected. Invalid
+or unknown → draw nothing, no errors. Mesh and material come from the game install
+(`sharedassets2.assets`, `resources.assets`) and are never saved into the project, so
+"display only" stays structural rather than a promise.
+
+**No fallback renderer.** If the art is unavailable, show nothing — a parallel
+placeholder system is worth more effort than it saves. Validation state is separate and
+worth keeping regardless: a marker whose prefix matches no pooled item, or that has
+drifted out of a rig directory, should say so, because those are the failures that
+actually cost drafts.
+
+#### Prerequisites, in order
+
+1. **A SerializedFile reader.** The art is not in an AssetBundle, so
+   `AssetBundle.LoadFromFile` cannot reach it — see
+   [`reading-game-bundles-in-unity-editor.md`](../../Documents/UnityExplorerClaude/research/reading-game-bundles-in-unity-editor.md),
+   *Not everything is in a bundle*. This gates the preview only, not the generation.
+2. **Marker-vs-mesh offset.** The marker's transform is the placement, but an item
+   prefab's mesh may sit at a non-identity local offset from its root, which would draw
+   the preview visibly off. Measurable from the live pool; belongs in the item catalogue
+   beside the mesh name. Research before the UI, not during.
+3. **A `rel:` reference scheme.** `FsmImport.TryWalkRelative` already walks owner-relative
+   paths with `..` support but is wired only to `copyTo`; `FsmRef` has no relative scheme.
+   Generated documents currently need `abs:` paths carrying the room id and the template
+   holder name, so renaming a room silently breaks them. Small addition, existing walker.
+4. **An item catalogue sync**, same shape as `Blue Prince ▸ Sync Tags and Layers from
+   Game`: names, which items are `PreSpawn`-eligible versus stackable, mesh and material
+   ids, and the offset above. Hardcoding any of it re-creates the version-coupling
+   problem the tag sync exists to solve.
+
+#### Do not assume the rig implies the pipeline
+
+`Go Items Random` is a name, not a contract. `Treasure Trove` carries one with 5 states,
+no arrays and no spawn contract, looping coins into numerically-named children off a
+visit counter — and nothing reads its 20-entry proxy. Anything that inspects or migrates
+an existing rig has to read its states rather than trust its name.
 
 **The runtime half is now established.** Items are **pooled prefabs**, spawned by an
 FSM that lives on the room itself, and the pipeline is fully mapped — see
@@ -566,20 +677,19 @@ pool, never copied, and the marker is the author's own object.
 > after the handshake, which is what Nook's `State 3` already does. It survives day
 > transitions with no re-arming.
 >
-> What remains is authoring ergonomics — a `BpItem` marker in the exporter that becomes
-> a generated `PmtSpawn`, and markers shipped as empty objects in the bundle — not
-> capability.
+> What remains is authoring ergonomics, not capability — see the two menu actions above.
 
-**That last question is now answered, and it is not a blocker.**
+**`Begin` delivery is settled and is not a blocker.**
 `__SYSTEM/THE DRAFT/PLAN MANAGEMENT`, state `Map Update Code`, sends `Begin` to the
 GameObject in its `CurrentRoomPrefab` variable - *the room it just placed*. Not a
 registry, not a name match. So a custom room receives `Begin` automatically; it simply
-needs an FSM to catch it. The observed failure was that an API room ships with **zero**
-FSMs.
+needs an FSM to catch it.
 
-What remains is authoring, not investigation: a minimal root relay
-(`State 1 --Begin--> State 2 [SendEvent Begin -> _Pickup Items]`) plus the rig,
-installed together with `FromJsonBatch`.
+**The root relay is built and verified** (2026-08-03). `example_room` carries one that
+forwards `Begin` to `_GAMEPLAY/_Pickup Items` by direct reference — the form all eleven
+surveyed stock room roots use, a single `SendEvent` with `sendToChildren: false` and no
+name lookup. On the drafted clone the relay reached `Done`, the rig reached `Complete!`,
+and three items instantiated at their markers.
 
 ### Collapse the room hierarchy - stop wrapping, stop assembling
 
