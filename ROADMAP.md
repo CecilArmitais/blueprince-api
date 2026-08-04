@@ -439,6 +439,28 @@ Two things to get right, both learned the hard way:
   six API-built doors already carried exact `Basic Door B` values while appearing tuned,
   which is what let the failure hide for so long.
 
+### Smaller editor items, none urgent
+
+Collected rather than done. Each is a papercut in authoring, not a gap in capability.
+
+- **Game path should live in a committed settings asset, not `EditorPrefs`.**
+  `Blue Prince ▸ Sync Tags and Layers from Game` stores the install folder per-machine, so
+  a fresh clone prompts for it on first use. Per-machine is arguably right for a path that
+  genuinely differs per install; a settings asset with a per-machine override is the
+  version worth building if more tools start needing the game folder.
+- **The tag sync should run, or at least check, on export.** Nothing currently stops
+  someone exporting against a stale tag table after a game update — the drift report only
+  appears if they think to run the sync. An export-time check costs one file read and
+  turns a silent mis-tag into a refusal. This is the one here with real teeth.
+- **The "placeholder slab" door warning is stale.** It fires when a `BpDoor` has no child
+  starting with `Panel`, but the authored doors keep their art at
+  `Door Code/Door Quads/Panel Visual`, one level deeper. It has been firing three times per
+  export on a room whose doors are complete. Goes with the rest of the `BpDoor` cleanup.
+- **`DoorDefinition` and `BpDoor`'s four dead trait fields** are vestigial after the
+  hierarchy collapse and the tuner removal.
+- **Refuse an export where a `Door Code` has no FSM entry targeting it.** A door with no
+  document is inert, and inert looks exactly like working until someone tries the door.
+
 ## Long term
 
 ### Custom FSM support — ✅ BUILT
