@@ -1646,11 +1646,33 @@ namespace BluePrinceAPI
                && v.ValueKind == JsonValueKind.Number
                 ? v.GetInt32() : 0;
 
+        /// <summary>
+        /// The only float reader in this file, so the named-literal handling below
+        /// covers every float the format carries — vector components, colour channels,
+        /// curve keyframes and plain FsmFloats all arrive here.
+        /// </summary>
         private static float Flt(JsonElement el, string name)
-            => el.ValueKind == JsonValueKind.Object
-               && el.TryGetProperty(name, out var v)
-               && v.ValueKind == JsonValueKind.Number
-                ? v.GetSingle() : 0f;
+        {
+            if (el.ValueKind != JsonValueKind.Object || !el.TryGetProperty(name, out var v))
+                return 0f;
+
+            if (v.ValueKind == JsonValueKind.Number) return v.GetSingle();
+
+            // Infinity / -Infinity / NaN arrive QUOTED, because JSON has no literal
+            // for them. See Json.Num(float) for why, and for the one FSM in the game
+            // that makes it matter.
+            if (v.ValueKind == JsonValueKind.String)
+            {
+                switch (v.GetString())
+                {
+                    case "Infinity":  return float.PositiveInfinity;
+                    case "-Infinity": return float.NegativeInfinity;
+                    case "NaN":       return float.NaN;
+                }
+            }
+
+            return 0f;
+        }
 
         private static bool Flag(JsonElement el, string name)
             => el.ValueKind == JsonValueKind.Object

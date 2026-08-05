@@ -60,7 +60,22 @@ namespace BluePrinceAPI
             Sep(); Key(name);
             // "R" round-trips exactly; the default format silently loses precision,
             // which would break byte-identical re-export on any awkward float.
-            _sb.Append(value.ToString("R", CultureInfo.InvariantCulture));
+            var text = value.ToString("R", CultureInfo.InvariantCulture);
+
+            // JSON HAS NO LITERAL for Infinity, -Infinity or NaN, and "R" renders them
+            // bare - so a single FsmFloat holding one made the ENTIRE document
+            // unparseable, not just that field. Measured: exactly one FSM in 12037
+            // does it, `__SYSTEM/HUD/TURN OFF WITH UI/Detector Panel`, comparing
+            // `Distance to Closest Metal` against Infinity as an always-greater
+            // sentinel. Deliberate authoring, and a document we could neither
+            // re-import nor round-trip.
+            //
+            // Quoted is what System.Text.Json does under
+            // AllowNamedFloatingPointLiterals, so this is the conventional encoding
+            // rather than an invention, and it still round-trips exactly: the reader
+            // maps the three names back and a re-export writes the same bytes.
+            if (float.IsNaN(value) || float.IsInfinity(value)) Quote(text);
+            else _sb.Append(text);
             return this;
         }
 
