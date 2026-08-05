@@ -359,6 +359,34 @@ was being deliberate.
 Recorded because both were settled by decision rather than by being built, and an
 unrecorded decision gets re-argued.
 
+### Ambiguous asset references are REFUSED, not disambiguated — decided, not pending
+
+`uobj:<Type>:<name>` refuses when two objects share a type and name. The regression
+suite reports ten such refusals per run, all card art, so this looks like an open bug
+every time someone reads the output. It is not.
+
+**The duplicates are real assets, not redundant copies.** Measured 2026-08-04: `garage-e`
+exists as **512x512 and 256x256**, both DXT1, both named the same — a resolution pair,
+and the same holds for every affected card. Across all 596 duplicated `Texture2D` names,
+**581 genuinely differ; only 15 are content-identical.** So first-wins would be a coin
+flip that silently sets a room's draft card to half resolution.
+
+There is no location to fall back on either: `AssetDatabase` is editor-only, so a built
+game offers no path for an asset with no transform. Name is the only handle the format
+has, and `Texture2D` is the worst type for it — 24 of 415 refs uniquely resolvable.
+
+**A fix exists and is deliberately not taken.** Recording a disambiguator
+(`uobj:UnityEngine.Texture2D:garage-e@512x512`) would resolve nearly all of them, since
+the pairs differ exactly in dimensions. It is declined because the format's job is to
+carry what an author authored, not to become a complete asset-resolution language —
+every ambiguity chased through JSON is unbounded work for a case authored rooms do not
+hit. Our own card art resolves through `BundleLoader`, which is bundle-scoped and whose
+names are unique; `uobj:` global resolution only matters when re-importing a GAME FSM.
+
+**The escape hatch is the FSM tools**, which already exist for exactly this: a consumer
+that genuinely needs one of these selects the object itself and writes it onto the FSM
+after construction. That is a better boundary than growing the format.
+
 ### The exporter does not check authored door-part PLACEMENT
 
 The exporter reads mesh and material off a door marker's `Panel` / `Frame` / `Handle`

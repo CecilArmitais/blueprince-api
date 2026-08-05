@@ -330,6 +330,30 @@ namespace BluePrinceAPI
                         // and 2839 of 2879 Material refs, but only 374 of 752 for Mesh
                         // and 24 of 415 for Texture2D. Guessing would wire an FSM to a
                         // plausible wrong asset, which nothing downstream would catch.
+                        //
+                        // WHY THIS IS NOT DISAMBIGUATED FURTHER - decided 2026-08-04,
+                        // recorded because the regression suite reports ten of these
+                        // every run and the question keeps looking new.
+                        //
+                        // The duplicates are real, not redundant copies. Measured on
+                        // the card art: `garage-e` exists as 512x512 AND 256x256, both
+                        // DXT1, same name - a resolution pair. Across all 596
+                        // duplicated Texture2D names, 581 genuinely differ and only 15
+                        // are content-identical. So refusing is right: picking either
+                        // is a coin flip between a full and a half-resolution card,
+                        // silently.
+                        //
+                        // A fix exists - record a disambiguator such as `:name@512x512`
+                        // - and is deliberately not taken. The format's job is to carry
+                        // what an author authored, not to become a complete asset
+                        // resolution language; chasing every ambiguity through JSON is
+                        // unbounded work. A consumer that genuinely needs one of these
+                        // can select the object itself and write it onto the FSM after
+                        // construction with the FSM tools, which is what they are for.
+                        //
+                        // Note there is no path to fall back on: AssetDatabase is
+                        // editor-only, so a built game offers no location for an asset
+                        // with no transform. Name is the only handle the format has.
                         problem = $"{seen} objects of type {typeName} are named '{assetName}'; cannot choose";
                         return false;
                     }
