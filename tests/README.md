@@ -14,9 +14,15 @@ Send the file's contents through Bridge's `eval` op. The suite returns a single 
 split it on `|` for one line per check. It ends with either `ALL CHECKS PASSED` or
 `FAILURES: n` followed by one line per failure.
 
-The suite needs a **`scratch_room`** under `BluePrinceAPI Room Templates` as a host to
-import onto. It cleans up after itself: every component it adds is destroyed at the end of
-each check.
+The suite needs only the **`BluePrinceAPI Room Templates`** holder to exist. It creates
+its own bare host object under it and destroys that at the end, so it depends on no
+fixture room. It also cleans up per check: every component it adds is destroyed before
+the next one runs.
+
+> It used to borrow `scratch_room`, which was wrong in two ways. It tied the suite to a
+> test room's continued existence — and `wipe(host)` destroys every PlayMaker component
+> on the host, so aiming it at a real room would have deleted that room's FSMs.
+> `example_room` now carries 11.
 
 ## What is here
 

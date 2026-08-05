@@ -140,7 +140,19 @@ namespace BluePrinceAPI
 
             // Apply immediately when a gameplay scene is already up; otherwise
             // the next scene-ready pass picks it up.
-            if (SceneRefs.TryResolve(out var refs, out _))
+            //
+            // GATED ON `activate`, which it was not until 2026-08-04. `AddCore`
+            // records IsActive=false, and then this applied anyway - joining pools and
+            // setting IsLive - so `Load(def, activate: false)` produced a room that
+            // reported inactive and was drafted regardless. Worse, Apply marks the room
+            // registered-this-scene, so a later AddToday declined as a no-op.
+            //
+            // It hid because every caller until now loads from a bundle during
+            // Plugin.Load(), BEFORE a gameplay scene exists: TryResolve fails, nothing
+            // applies, and the deferred scene-ready pass does respect IsActive. The bug
+            // needed a caller that loads AFTER the draft system is ready, which is only
+            // reachable through the public API - so it was live, not theoretical.
+            if (activate && SceneRefs.TryResolve(out var refs, out _))
                 Apply(handle, refs);
 
             return handle;

@@ -24,7 +24,7 @@ namespace RoomLab
         public const string Name    = "RoomLab";
         public const string Version = "0.1.0";
 
-        private RoomDefinition _scratch;
+        private RoomDefinition _probe;
         private bool _ranOnce;
         private bool _boostExported;
         private bool _boostZelda;
@@ -137,29 +137,50 @@ namespace RoomLab
 
             _ranOnce = true;
 
-            // BY ID, not by index. Two bundles are loaded now and drain order is
-            // not guaranteed, so Rooms[0] could be either - and the lifecycle
-            // test below asserts the scratch room's inactive starting state.
-            var scratchHandle = RoomApi.FindById("scratch_room");
-            if (scratchHandle == null)
-            {
-                Log.LogWarning("scratch_room is not loaded; skipping the suite this scene.");
-                return;
-            }
-            _scratch = scratchHandle.Definition;
-
-            // Report what the EXPORTER produced, separately.
+            // The exporter-built room is both the acceptance subject and the base the
+            // suite clones from, so without it there is nothing to run.
             var exported = RoomApi.FindById("example_room");
             if (exported == null)
             {
-                Log.LogWarning("example_room (exporter-built) is not loaded.");
+                Log.LogWarning("example_room (exporter-built) is not loaded; " +
+                               "skipping the suite this scene.");
+                return;
             }
-            else
+
+            // BUILD the suite's subject; do not borrow a shipped room.
+            //
+            // The lifecycle test asserts a KNOWN INACTIVE starting state, which no
+            // fixture can promise - example_room is activated and boosted to 25 so it
+            // can actually be drafted. This used to lean on scratch_room, which meant a
+            // deprecated test room had to keep shipping and loading every launch purely
+            // to satisfy a suite.
+            //
+            // Cloning a registered definition rather than hand-writing one keeps the
+            // validation suite honest: its base has to be a definition that really
+            // validates clean, so that a mutation is the single cause of each rejection.
+            _probe      = Clone(exported.Definition);
+            _probe.Id   = "roomlab_probe";
+            _probe.Name = "ROOMLAB PROBE";
+
+            // QUALIFY the shell explicitly. `SourceBundle` is internal - the loader
+            // sets it, never an author - so a clone cannot inherit it, and a bare name
+            // would fall through to global resolution, which refuses if two bundles
+            // ever offer it. `bundle:asset` is exact and has no fallback.
+            //
+            // Worth noting rather than working around: this is precisely the case the
+            // class comment anticipates. RoomLab has no privileged access, and the fix
+            // was to use the public resolution rule, not to widen `SourceBundle`.
+            _probe.Shell = "example_room:" + exported.Definition.Shell;
+
+            // activate:false is the whole point - it is the state the first assertion
+            // of the lifecycle test checks.
+            RoomApi.Load(_probe, activate: false);
+
             {
                 // BOOST FOR TESTING, via an override rather than the manifest.
                 // The packaged example ships at weight 1 because that is right for
                 // a real room; at weight 1 in a test it is drowned out - the
-                // scratch room alone carries 25 entries per list - and a no-show
+                // probe room alone carries 25 entries per list - and a no-show
                 // would prove nothing. The override is exactly the mechanism for
                 // this: adjust a room without editing what it shipped as.
                 if (_boostExported)
@@ -213,9 +234,9 @@ namespace RoomLab
             Log.LogInfo(
                 $"scene '{sceneName}': {RoomApi.Rooms.Count} room(s) registered straight from the bundle.");
             Log.LogInfo(
-                $"   id='{_scratch.Id}' engine='{_scratch.EngineName}' " +
-                $"doors={(_scratch.Doors == null ? 0 : _scratch.Doors.Count)} " +
-                $"icon='{_scratch.Icon}'");
+                $"   id='{_probe.Id}' engine='{_probe.EngineName}' " +
+                $"doors={(_probe.Doors == null ? 0 : _probe.Doors.Count)} " +
+                $"icon='{_probe.Icon}'");
 
             // The suite runs against CLONES of the registered definition, so it
             // never disturbs the live room.
@@ -328,7 +349,7 @@ namespace RoomLab
             // Positive control. Without this, seven rejections prove only that
             // the validator rejects things — possibly everything.
             total++;
-            var clean  = Clone(_scratch);
+            var clean  = Clone(_probe);
             clean.Id   = "control_valid";
             var report = RoomApi.Validate(clean);
             if (report.IsValid)
@@ -363,7 +384,7 @@ namespace RoomLab
         /// </summary>
         private void RunLifecycleTest()
         {
-            var id = _scratch.Id;
+            var id = _probe.Id;
             Log.LogInfo("--- lifecycle test ---");
 
             var h = RoomApi.FindById(id);
@@ -403,7 +424,7 @@ namespace RoomLab
 
         private bool Expect(string label, System.Action<RoomDefinition> break_, string expectedCode)
         {
-            var def = Clone(_scratch);
+            var def = Clone(_probe);
             def.Id  = "broken_" + expectedCode.ToLowerInvariant();
             break_(def);
 
@@ -441,7 +462,7 @@ namespace RoomLab
         /// </summary>
         private bool ExpectWarn(string label, System.Action<RoomDefinition> break_, string expectedCode)
         {
-            var def = Clone(_scratch);
+            var def = Clone(_probe);
             def.Id  = "warn_" + expectedCode.ToLowerInvariant();
             break_(def);
 
@@ -460,7 +481,7 @@ namespace RoomLab
         /// <summary>Assert a code does NOT appear after a specific edit.</summary>
         private bool ExpectNoWarn2(string label, System.Action<RoomDefinition> edit, string code)
         {
-            var def = Clone(_scratch);
+            var def = Clone(_probe);
             def.Id  = "nowarn2_" + code.ToLowerInvariant();
             edit(def);
 
@@ -478,7 +499,7 @@ namespace RoomLab
         /// <summary>Assert a code does NOT appear on the unmodified definition.</summary>
         private bool ExpectNoWarn(string label, string code)
         {
-            var def = Clone(_scratch);
+            var def = Clone(_probe);
             def.Id  = "nowarn_" + code.ToLowerInvariant();
 
             var report = RoomApi.Validate(def);
@@ -531,6 +552,13 @@ namespace RoomLab
                 SchemaVersion = s.SchemaVersion,
                 Id            = s.Id + "-test" + _cloneSeq,
                 Name          = s.Name + " TEST" + _cloneSeq,
+                // BUILD-time fields. Omitted originally because the validation suite
+                // only ever validates a clone - it never builds one - so their absence
+                // could not show. It showed the moment a clone was asked to become a
+                // real room: `prefab '' is not available`.
+                Shell         = s.Shell,
+                Icon          = s.Icon,
+                ShellMaterial = s.ShellMaterial,
                 RotatorTarget = s.RotatorTarget,
                 BaseRarity    = s.BaseRarity,
                 Pools         = new List<string>(s.Pools),

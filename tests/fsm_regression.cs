@@ -33,15 +33,30 @@ var failures = new System.Collections.Generic.List<string>();
 var allT = Resources.FindObjectsOfTypeAll<Transform>();
 var all = Resources.FindObjectsOfTypeAll<PlayMakerFSM>();
 
+// HOST: the room-template holder itself, not a fixture room.
+//
+// It used to borrow `scratch_room`, which was wrong twice over: it tied the suite to a
+// test room's continued existence, and `wipe(host)` destroys every PlayMaker component
+// on the host - aimed at a real room that deletes that room's FSMs, and `example_room`
+// now carries 11.
+//
+// The holder is the right host because it is guaranteed to exist (the API creates it),
+// carries only a Transform - measured, so `wipe` is a no-op on it - and is INACTIVE,
+// which is the documented-safe condition for building an FSM: nothing can start
+// mid-import.
+//
+// Creating a throwaway child would read better, and is not available: this evaluator
+// exposes neither `new GameObject(...)` (CS0143, no constructors defined) nor
+// `GameObject.CreatePrimitive` (CS0117). `Instantiate` of an existing bare Transform
+// does work, but needs a guaranteed-bare source, which would put a fixture dependency
+// straight back in.
 Transform host = null;
 for (int i = 0; i < allT.Length && host == null; i++)
 {
     var t = allT[i];
-    if (t == null || t.name != "scratch_room") continue;
-    if (t.parent == null || t.parent.name != "BluePrinceAPI Room Templates") continue;
-    host = t;
+    if (t != null && t.parent == null && t.name == "BluePrinceAPI Room Templates") host = t;
 }
-if (host == null) { failures.Add("SETUP: scratch_room host not found"); }
+if (host == null) { failures.Add("SETUP: 'BluePrinceAPI Room Templates' holder not found"); }
 
 var listProxies = new System.Func<Transform, string>((Transform t) =>
 {
@@ -163,7 +178,25 @@ if (host != null)
         string doc = null;
         try { doc = BluePrinceAPI.FsmExport.ToJson(sample[i]); }
         catch (System.Exception) { failed++; continue; }
-        var res = BluePrinceAPI.FsmImport.FromJson(doc, host.gameObject);
+
+        // FromJson is guarded too. It is DOCUMENTED to return a result carrying
+        // Problems, so this used to call it bare - and an import that throws took the
+        // whole suite with it, reporting nothing about the five checks that never ran.
+        // A harness that cannot survive the failure it is looking for is not a harness.
+        // Measured throw: ArgumentException converting GameObject to Camera.
+        BluePrinceAPI.FsmImportResult res = null;
+        string threw = null;
+        try { res = BluePrinceAPI.FsmImport.FromJson(doc, host.gameObject); }
+        catch (System.Exception ex) { threw = "THREW " + ex.GetType().Name + ": " + ex.Message; }
+
+        if (threw != null)
+        {
+            failed++;
+            var tr = threw.Length > 64 ? threw.Substring(0, 64) : threw;
+            if (reasons.ContainsKey(tr)) reasons[tr]++; else reasons[tr] = 1;
+            continue;
+        }
+
         if (res.Ok)
         {
             ok++;
