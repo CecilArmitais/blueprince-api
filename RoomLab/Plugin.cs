@@ -28,6 +28,7 @@ namespace RoomLab
         private bool _ranOnce;
         private bool _boostExported;
         private bool _boostZelda;
+        private bool _boostMyRoom;
         private static int _cloneSeq;
 
         public override void Load()
@@ -121,6 +122,27 @@ namespace RoomLab
             else
             {
                 Log.LogWarning($"zelda_cave bundle not found at '{zelda}'; skipping it.");
+            }
+
+            // THE GENERATED ROOM - a room built by `Blue Prince > Create Room`, whose
+            // doors, rotator and FSM wiring came from picking a shape rather than from
+            // authoring anything by hand. Same three lines as the two rooms above,
+            // because LoadFromBundle is the whole interface: it registers every room the
+            // bundle describes and needs nothing else.
+            //
+            // Boosted for the same reason zelda_cave is: at the packaged roomCount of 1
+            // it shares CENTER/FRONT/HALLWAYS with the stock rooms and a no-show would
+            // not distinguish "the generator is broken" from "it has not come up yet".
+            var mine = Path.Combine(PluginFolder(), "bundles", "my_room");
+            if (File.Exists(mine))
+            {
+                Log.LogInfo($"registering GENERATED room from '{mine}'");
+                RoomApi.LoadFromBundle(mine, activate: false);
+                _boostMyRoom = true;
+            }
+            else
+            {
+                Log.LogWarning($"generated room bundle not found at '{mine}'; skipping it.");
             }
 
             RoomApi.DraftSystemReady += OnDraftSystemReady;
@@ -222,6 +244,30 @@ namespace RoomLab
                     $"shell='{z.Shell}' " +
                     $"livePoolEntries={RoomApi.CountLivePoolEntries("zelda_cave")} " +
                     $"IsActive={cave.IsActive} IsLive={cave.IsLive}");
+            }
+
+            var mineHandle = RoomApi.FindById("my_room");
+            if (mineHandle == null)
+            {
+                Log.LogWarning("my_room (Create Room generated) is not loaded; skipping it.");
+            }
+            else
+            {
+                if (_boostMyRoom)
+                {
+                    RoomApi.AddImmediately("my_room", new RoomOverride { RoomCount = 25 });
+                    _boostMyRoom = false;
+                }
+
+                var g = mineHandle.Definition;
+                Log.LogInfo(
+                    $"GENERATED room: id='{g.Id}' engine='{g.EngineName}' " +
+                    $"rotator='{g.RotatorTarget}' (expect T Rotator) " +
+                    $"doors={(g.Doors == null ? 0 : g.Doors.Count)} (expect 3: S, E, W) " +
+                    $"walls={(g.Room == null ? "none" : g.Room.WallNorth + "/" + g.Room.WallSouth + "/" + g.Room.WallEast + "/" + g.Room.WallWest)} " +
+                    $"(expect Closed/Door/Door/Door) " +
+                    $"livePoolEntries={RoomApi.CountLivePoolEntries("my_room")} " +
+                    $"IsActive={mineHandle.IsActive} IsLive={mineHandle.IsLive}");
             }
 
             Log.LogInfo(
