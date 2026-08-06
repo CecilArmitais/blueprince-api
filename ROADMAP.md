@@ -387,22 +387,19 @@ names are unique; `uobj:` global resolution only matters when re-importing a GAM
 that genuinely needs one of these selects the object itself and writes it onto the FSM
 after construction. That is a better boundary than growing the format.
 
-### The exporter does not check authored door-part PLACEMENT
+### The exporter does not check authored door-part PLACEMENT — ✅ DISSOLVED
 
-The exporter reads mesh and material off a door marker's `Panel` / `Frame` / `Handle`
-children, but not their positions — the runtime rebuilds the stock skeleton and those
-objects supply art for it. So an author who drags the panel somewhere else sees it move
-in the scene and ships something that ignores the move.
+This described a marker-era hazard: the exporter harvested mesh and material off a
+`BpDoor`'s `Panel` / `Frame` / `Handle` children but not their POSITIONS, because the
+runtime rebuilt the stock skeleton and those objects only supplied art for it. Dragging
+the panel moved it in the scene and changed nothing in the bundle.
 
-Mitigated, not solved: `BpDoor`'s gizmo draws the doorway and the handle at the
-positions that will actually ship, so the discrepancy is visible rather than hidden.
-
-What is missing is the numeric check — warn when an authored child sits far from where
-it will land. It needs the composed `Door Code` → `Door Quads` transform chain
-duplicated in the authoring package, and the constants derived on paper were not
-trusted: warnings that fire on correct rooms train authors to ignore warnings, which
-costs more than the check gains. Do it by reading the shipped transforms out of a live
-built door, not by composing them by hand.
+**The whole failure mode is gone with the marker.** Doors are ordinary authored objects
+under `_GAMEPLAY/_DOORS` and ship inside the prefab, transforms and all, so what the
+author positions IS what ships. Nothing is rebuilt, so there is nothing for a placement
+check to disagree with. The proposed check — duplicate the `Door Code` → `Door Quads`
+chain in the authoring package and warn on divergence — is not deferred, it is
+meaningless now.
 
 ### Utility and mechanic pools are not validated
 
@@ -440,7 +437,7 @@ than none.
 Authoring quality, as distinct from capability. Everything here is something the API can
 already express and the editor cannot yet ask for.
 
-### Door ROTATION must be validated at export — silent failure otherwise
+### Door ROTATION must be validated at export — ✅ BUILT
 
 The game decides which side a door leads to from its **world Y rotation**, nothing else:
 `GetRotation(space: World).yAngle` into an FsmFloat, then `FloatCompare` against 180 / 270
@@ -457,23 +454,18 @@ through to `CHECK DOORS` or `Outerdraft`. No exception, no log, no visual differ
 authoring time: just a door that is not a door on any side. **45° is squarely in a gap**,
 and 45° is what someone reaches for placing a door in a corner.
 
-So the exporter must:
+Done, and the second bullet was resolved by **taking the alternative**. `ExportValidation.DirectionOf`
+reads world yaw, snaps it with the game's own ±30 bands, and the export REFUSES a door in
+a gap, naming the measured angle and the nearest valid one. Two doors resolving to the
+same side is an error too — the manifest would otherwise describe one wall twice.
 
-- **refuse** any `BpDoor` whose world yaw is not within ±30 of a cardinal, naming the
-  measured angle and the nearest valid one. An error, not a warning — the room would ship
-  broken in a way playtesting might not catch, since three of four doors could be fine.
-- **check the declared `Wall` against the actual yaw** if `Wall` is kept, since two sources
-  of truth that can disagree is worse than either alone. The alternative is to DERIVE the
-  side from rotation and drop the field: unlike position — where two doors nudged toward
-  one wall could both claim it — rotation bands are 90° apart and cannot overlap, so the
-  ambiguity that justified declaring it does not exist here.
-- prefer the game's own **±30 tolerance** over demanding exact multiples of 90. An author
-  eyeballing a rotation lands within tolerance easily, and rejecting 89.4° would be
-  inventing a stricter contract than the game has.
+The declared `Wall` field is gone rather than cross-checked: rotation bands are 90° apart
+and cannot overlap, so the ambiguity that justified declaring the side separately does not
+exist, and one source of truth beats two that can disagree. `BpDoor` carried that field and
+has been deleted outright.
 
-Worth doing before the door prefab ships, not after: the prefab will be authored at a
-correct rotation, so every early room will look fine and the failure will first appear
-when someone rotates one.
+The ±30 tolerance is the game's, not a stricter one — an author eyeballing a rotation lands
+inside it easily, and rejecting 89.4° would invent a contract the game does not have.
 
 ### Door UI should allow custom tuning, and generate the FSM
 
@@ -521,12 +513,15 @@ Collected rather than done. Each is a papercut in authoring, not a gap in capabi
   someone exporting against a stale tag table after a game update — the drift report only
   appears if they think to run the sync. An export-time check costs one file read and
   turns a silent mis-tag into a refusal. This is the one here with real teeth.
-- **The "placeholder slab" door warning is stale.** It fires when a `BpDoor` has no child
-  starting with `Panel`, but the authored doors keep their art at
-  `Door Code/Door Quads/Panel Visual`, one level deeper. It has been firing three times per
-  export on a room whose doors are complete. Goes with the rest of the `BpDoor` cleanup.
-- **`DoorDefinition` and `BpDoor`'s four dead trait fields** are vestigial after the
-  hierarchy collapse and the tuner removal.
+- ~~The "placeholder slab" door warning is stale~~ — ✅ gone with the marker. It fired when
+  a `BpDoor` had no child starting with `Panel`, while authored doors keep their art one
+  level deeper at `Door Code/Door Quads/Panel Visual`. The marker-era art checks were
+  removed wholesale; what replaced them is `CheckMaterials`, which warns per renderer with
+  no material — a condition that IS always wrong, rather than one that fired three times
+  per export on a correct room.
+- **`DoorDefinition`'s four dead trait fields** are vestigial after the hierarchy collapse
+  and the tuner removal. (`BpDoor` itself is deleted; only the runtime definition's fields
+  are left.)
 - **Refuse an export where a `Door Code` has no FSM entry targeting it.** A door with no
   document is inert, and inert looks exactly like working until someone tries the door.
 
@@ -885,8 +880,9 @@ or closed. None of that is guessable from the wall enum.
 
 So this is a research task before it is a feature, and it should follow the same shape
 that worked for doors: survey every stock room declaring a Window, dump the object
-hierarchy on that side, and find what differs from a Closed side. Marker support
-(`BpWindow`, or a mode on `BpDoor`) is the easy part and comes last.
+hierarchy on that side, and find what differs from a Closed side. Authoring support
+(a `_GAMEPLAY/_WINDOWS` container, or a flag on a door object) is the easy part and comes
+last.
 
 ### Advanced custom doors
 
