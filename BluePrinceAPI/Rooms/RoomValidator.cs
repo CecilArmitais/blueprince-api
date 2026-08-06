@@ -24,7 +24,22 @@ namespace BluePrinceAPI
         /// room, excluded from the name-collision count. Non-null only when
         /// re-validating on a scene reload, where our own surviving prefab is
         /// expected rather than a collision.</param>
-        public static ValidationReport Validate(RoomDefinition def, GameObject ownedPrefab = null)
+        /// <param name="ownedEngine">
+        /// The engine object this room ALREADY owns, when re-validating a room that has
+        /// been applied before. Without it the name-collision gate counts the room's own
+        /// engine as a collision and refuses to re-apply.
+        ///
+        /// That is not hypothetical. `RemoveImmediately` pulls a room's pool entries and
+        /// deliberately leaves the engine and database record standing - destroying them
+        /// would make every `GetRoomByName` throw. So a remove-then-add inside one scene
+        /// re-validates against an engine the room itself created, and reported
+        /// ENGINE_NAME_TAKEN against itself. The prefab arm of this check already had the
+        /// same escape via <paramref name="ownedPrefab"/>; the engine arm did not,
+        /// because until a caller removed and re-added within one scene, nothing reached
+        /// this state.
+        /// </param>
+        public static ValidationReport Validate(RoomDefinition def, GameObject ownedPrefab = null,
+                                                GameObject ownedEngine = null)
         {
             var report = new ValidationReport(def?.Id ?? "<null>");
 
@@ -131,7 +146,7 @@ namespace BluePrinceAPI
             // Name-collision gate. Two lines, and it would have caught a failure
             // that cost a full run: duplicate names make PlayMaker's by-name
             // lookups resolve to an arbitrary match.
-            CheckNameFree(report, def.EngineName, "engineName", "ENGINE_NAME_TAKEN", null);
+            CheckNameFree(report, def.EngineName, "engineName", "ENGINE_NAME_TAKEN", ownedEngine);
             CheckNameFree(report, def.PrefabName, "prefabName", "PREFAB_NAME_TAKEN", ownedPrefab);
 
             // --- Doors -------------------------------------------------------

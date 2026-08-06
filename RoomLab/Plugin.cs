@@ -10,7 +10,7 @@ namespace RoomLab
     /// <summary>
     /// RoomLab — BluePrinceAPI's first consumer, and its only outside-in test.
     ///
-    /// Everything here is throwaway: probes, assertions and one scratch room.
+    /// Everything here is throwaway: probes and assertions.
     /// Machinery that a shipped mod would need belongs in BluePrinceAPI, not
     /// here. RoomLab has no privileged access to the API and must never be
     /// given any — if something below cannot be written without reaching into
@@ -24,7 +24,7 @@ namespace RoomLab
         public const string Name    = "RoomLab";
         public const string Version = "0.1.0";
 
-        private RoomDefinition _probe;
+        private RoomDefinition _base;
         private bool _ranOnce;
         private bool _boostExported;
         private bool _boostZelda;
@@ -60,22 +60,30 @@ namespace RoomLab
                     "API call made during a consumer's Load() until this is understood.");
             }
 
-            // --- ONE CALL ----------------------------------------------------
-            // The bundle carries the room's manifest, both meshes and the card
-            // icon. There is no sidecar JSON and no separate registration step:
-            // this is the whole integration surface for a room mod.
-            var bundlePath = Path.Combine(PluginFolder(), "bundles", "blueprince-doors");
-            Log.LogInfo($"registering rooms from '{bundlePath}'");
-            // INACTIVE on purpose for the lifecycle test: the room is loaded
-            // (bundle, prefab, handle) but joins no pool until asked. That is the
-            // state a conditional room sits in until its unlock fires.
-            RoomApi.LoadFromBundle(bundlePath, activate: false);
+            // THE `blueprince-doors` BUNDLE AND `scratch_room` ARE GONE - 2026-08-04.
+            //
+            // scratch_room predated the exporter: a hand-written manifest, generated
+            // doors from `doors[]` entries, and a `RoomShell` prefab. The hierarchy
+            // collapse deleted the generated-door path, so it had been drafting with no
+            // doors at all. Its art - card icon, RoomShellMat/RoomShellTex, and the
+            // DoorPanel/DoorFrame/DoorHandle meshes - now lives on example_room, which
+            // is authored the way rooms are actually built.
+            //
+            // Removing the bundle is not just tidiness. `blueprince-doors` was built by
+            // the legacy "2 - Build AssetBundles" menu item, which packs ALL of
+            // Assets/BundleContent wholesale - so once example_room's dependency closure
+            // pulled the same art in, two bundles provided `RoomShellMat`, `DoorPanel`
+            // and friends. Global name resolution then correctly REFUSED to guess, which
+            // broke scratch_room's own unqualified lookups and one validation-suite case.
+            // One provider per name; deleting the duplicate provider is the fix.
+            //
+            // zelda_cave is unaffected: its bundle reports `Dependencies: []` and ships
+            // all 24 of its own assets.
 
             // ACCEPTANCE TEST for the Unity exporter: a room authored entirely in
             // the editor, exported by the RoomTools package, and loaded here with
-            // no hand-written manifest anywhere in the chain. Active from the
-            // start, unlike the scratch room, because the point is to see it
-            // drafted rather than to drive its lifecycle.
+            // no hand-written manifest anywhere in the chain. Loaded INACTIVE so the
+            // lifecycle test can drive it from a known state, then boosted and applied.
             var exported = Path.Combine(PluginFolder(), "bundles", "example_room");
             if (File.Exists(exported))
             {
@@ -147,34 +155,21 @@ namespace RoomLab
                 return;
             }
 
-            // BUILD the suite's subject; do not borrow a shipped room.
-            //
-            // The lifecycle test asserts a KNOWN INACTIVE starting state, which no
-            // fixture can promise - example_room is activated and boosted to 25 so it
-            // can actually be drafted. This used to lean on scratch_room, which meant a
-            // deprecated test room had to keep shipping and loading every launch purely
-            // to satisfy a suite.
-            //
-            // Cloning a registered definition rather than hand-writing one keeps the
-            // validation suite honest: its base has to be a definition that really
-            // validates clean, so that a mutation is the single cause of each rejection.
-            _probe      = Clone(exported.Definition);
-            _probe.Id   = "roomlab_probe";
-            _probe.Name = "ROOMLAB PROBE";
+            _base = exported.Definition;
 
-            // QUALIFY the shell explicitly. `SourceBundle` is internal - the loader
-            // sets it, never an author - so a clone cannot inherit it, and a bare name
-            // would fall through to global resolution, which refuses if two bundles
-            // ever offer it. `bundle:asset` is exact and has no fallback.
+            // LIFECYCLE FIRST, before the boost below activates the room.
             //
-            // Worth noting rather than working around: this is precisely the case the
-            // class comment anticipates. RoomLab has no privileged access, and the fix
-            // was to use the public resolution rule, not to widen `SourceBundle`.
-            _probe.Shell = "example_room:" + exported.Definition.Shell;
-
-            // activate:false is the whole point - it is the state the first assertion
-            // of the lifecycle test checks.
-            RoomApi.Load(_probe, activate: false);
+            // example_room is loaded with activate:false in Load(), so right here it is
+            // in exactly the state the test needs: registered, inactive, in no pool. It
+            // only becomes active when the boost runs a few lines down.
+            //
+            // An earlier version added a whole second room - a clone called
+            // roomlab_probe - on the reasoning that "example_room is activated and
+            // boosted, so it cannot serve". That was a misreading of WHEN, not WHETHER:
+            // the test simply ran after the boost. The clone also carried geometry but
+            // not FSMs, so drafting it produced a doorless twin of example_room that
+            // read as the real room being broken. Ordering was the whole problem.
+            RunLifecycleTest("example_room");
 
             {
                 // BOOST FOR TESTING, via an override rather than the manifest.
@@ -229,14 +224,12 @@ namespace RoomLab
                     $"IsActive={cave.IsActive} IsLive={cave.IsLive}");
             }
 
-            RunLifecycleTest();
-
             Log.LogInfo(
                 $"scene '{sceneName}': {RoomApi.Rooms.Count} room(s) registered straight from the bundle.");
             Log.LogInfo(
-                $"   id='{_probe.Id}' engine='{_probe.EngineName}' " +
-                $"doors={(_probe.Doors == null ? 0 : _probe.Doors.Count)} " +
-                $"icon='{_probe.Icon}'");
+                $"   id='{_base.Id}' engine='{_base.EngineName}' " +
+                $"doors={(_base.Doors == null ? 0 : _base.Doors.Count)} " +
+                $"icon='{_base.Icon}'");
 
             // The suite runs against CLONES of the registered definition, so it
             // never disturbs the live room.
@@ -349,7 +342,7 @@ namespace RoomLab
             // Positive control. Without this, seven rejections prove only that
             // the validator rejects things — possibly everything.
             total++;
-            var clean  = Clone(_probe);
+            var clean  = Clone(_base);
             clean.Id   = "control_valid";
             var report = RoomApi.Validate(clean);
             if (report.IsValid)
@@ -382,23 +375,23 @@ namespace RoomLab
         /// indistinguishable from a successful one at the call site, and that is
         /// exactly the failure this whole API exists to make loud.
         /// </summary>
-        private void RunLifecycleTest()
+        private void RunLifecycleTest(string id)
         {
-            var id = _probe.Id;
             Log.LogInfo("--- lifecycle test ---");
 
             var h = RoomApi.FindById(id);
             Log.LogInfo($"  loaded inactive: IsActive={h.IsActive} IsLive={h.IsLive} " +
                         $"livePoolEntries={RoomApi.CountLivePoolEntries(id)}  (expect false/false/0)");
 
-            // AddToday: draftable now, must NOT survive to tomorrow. This is the
-            // step that tests the real unknown - whether the game picks up a pool
-            // addition made mid-day, or snapshots pools at scene start.
-            var ok = RoomApi.AddToday(id, new RoomOverride
-            {
-                RoomCount = 25,
-                Headline  = "<color=#E78F52>Scratch Room (today only)</color>",
-            });
+            // AddToday: does the game pick up a pool addition made mid-day, or does it
+            // snapshot pools at scene start? That is the real unknown this measures.
+            //
+            // NO OVERRIDE. It used to pass roomCount 25 and a headline, which made
+            // sense when the subject was a throwaway room; against example_room both
+            // are actively wrong - the headline would leave the real room's card
+            // reading as a test fixture. The assertions here measure pool COUNTS,
+            // which work at any weight, so the room is added exactly as it shipped.
+            var ok = RoomApi.AddToday(id);
             var after = RoomApi.CountLivePoolEntries(id);
             Log.LogInfo($"  AddToday -> {ok};  IsActive={h.IsActive} (expect false - today only) " +
                         $"IsLive={h.IsLive} livePoolEntries={after}");
@@ -417,14 +410,30 @@ namespace RoomLab
             if (again != after)
                 Log.LogError("  lifecycle: repeated AddToday changed the pool count - it is not idempotent.");
 
-            Log.LogInfo("  NEXT DAY EXPECTATION: the room should be ABSENT, because AddToday " +
-                        "does not touch the auto-apply list. If it reappears, today-only leaked.");
+            // WITHDRAW, so the caller's boost applies to a clean slate rather than on
+            // top of a today-only registration. Also the only exercise RemoveImmediately
+            // gets, and the pool count returning to 0 is a real assertion.
+            var removed = RoomApi.RemoveImmediately(id);
+            var left    = RoomApi.CountLivePoolEntries(id);
+            Log.LogInfo($"  withdrawn: RemoveImmediately -> {removed}  livePoolEntries={left} (expect 0)");
+            if (left != 0)
+                Log.LogError("  lifecycle: '" + id + "' is STILL in " + left + " pool slot(s) after " +
+                             "RemoveImmediately.");
+
+            // The old "NEXT DAY EXPECTATION: the room should be ABSENT" note is gone.
+            // It was checkable when the subject was a throwaway room; against
+            // example_room it is not, because the caller re-adds the room with
+            // AddImmediately straight afterwards - which SHOULD persist. Its presence
+            // tomorrow would no longer distinguish "today-only leaked" from
+            // "AddImmediately worked". That behaviour is already confirmed live across
+            // three in-game days; see the roadmap's registration-lifecycle entry.
+
             Log.LogInfo("--- lifecycle test end ---");
         }
 
         private bool Expect(string label, System.Action<RoomDefinition> break_, string expectedCode)
         {
-            var def = Clone(_probe);
+            var def = Clone(_base);
             def.Id  = "broken_" + expectedCode.ToLowerInvariant();
             break_(def);
 
@@ -462,7 +471,7 @@ namespace RoomLab
         /// </summary>
         private bool ExpectWarn(string label, System.Action<RoomDefinition> break_, string expectedCode)
         {
-            var def = Clone(_probe);
+            var def = Clone(_base);
             def.Id  = "warn_" + expectedCode.ToLowerInvariant();
             break_(def);
 
@@ -481,7 +490,7 @@ namespace RoomLab
         /// <summary>Assert a code does NOT appear after a specific edit.</summary>
         private bool ExpectNoWarn2(string label, System.Action<RoomDefinition> edit, string code)
         {
-            var def = Clone(_probe);
+            var def = Clone(_base);
             def.Id  = "nowarn2_" + code.ToLowerInvariant();
             edit(def);
 
@@ -499,7 +508,7 @@ namespace RoomLab
         /// <summary>Assert a code does NOT appear on the unmodified definition.</summary>
         private bool ExpectNoWarn(string label, string code)
         {
-            var def = Clone(_probe);
+            var def = Clone(_base);
             def.Id  = "nowarn_" + code.ToLowerInvariant();
 
             var report = RoomApi.Validate(def);

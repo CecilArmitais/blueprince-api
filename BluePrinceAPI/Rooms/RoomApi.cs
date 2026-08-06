@@ -691,7 +691,7 @@ namespace BluePrinceAPI
             if (handle.Override != null)
                 log?.LogInfo($"room '{def.Id}': override active - {handle.Override}.");
 
-            var report = RoomValidator.Validate(def, handle.Prefab);
+            var report = RoomValidator.Validate(def, handle.Prefab, handle.Engine);
             if (!report.IsValid)
             {
                 report.LogTo(log);
