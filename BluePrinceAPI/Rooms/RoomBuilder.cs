@@ -16,13 +16,9 @@ namespace BluePrinceAPI
     /// </summary>
     internal static class RoomBuilder
     {
-        // ---------------------------------------------------------------
-        // Door geometry, measured off the stock Corridor doors.
-        // ---------------------------------------------------------------
-
-        /// <summary>How far a door sits from room centre. Stock rooms cluster at
-        /// ~4.3 (spread 4.0-4.9) for a 10x10 room with walls at +-5.</summary>
-        private const float DoorInset = 4.326f;
+        // No door geometry constants here any more. The measured inset - stock rooms
+        // cluster at ~4.3, spread 4.0-4.9 - is recorded on DoorDefinition.Inset, which
+        // is where an author meets it. Nothing in this class builds a door.
 
         private static GameObject _holder;
 
@@ -291,13 +287,6 @@ namespace BluePrinceAPI
                 if (m != null && m.name == name) return m;
             }
             return null;
-        }
-
-        /// <summary>Bundle mesh lookup, exposed so the validator can report on a
-        /// named mesh without duplicating the resolution rule.</summary>
-        public static Mesh FindMeshFromBundles(string assetName, string ownerBundle = null)
-        {
-            return BundleLoader.FindMesh(assetName, ownerBundle);
         }
 
         /// <summary>

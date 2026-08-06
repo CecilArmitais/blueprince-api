@@ -519,9 +519,28 @@ Collected rather than done. Each is a papercut in authoring, not a gap in capabi
   removed wholesale; what replaced them is `CheckMaterials`, which warns per renderer with
   no material — a condition that IS always wrong, rather than one that fired three times
   per export on a correct room.
-- **`DoorDefinition`'s four dead trait fields** are vestigial after the hierarchy collapse
-  and the tuner removal. (`BpDoor` itself is deleted; only the runtime definition's fields
-  are left.)
+- ~~`DoorDefinition`'s four dead trait fields~~ — ✅ done, and the entry undercounted twice
+  over. The four TRAIT fields had already gone on 2026-08-02; what was actually left was
+  **eight ART fields** — `panelMesh`, `placeholderPanel`, `panelMaterial`, `frameMesh`,
+  `frameMaterial`, `handleMesh`, `handleMaterial`, `handleOffset`.
+
+  They were not merely unread. They were still **validated**, so a room could be warned
+  that `panelMesh` did not resolve in any bundle — about a mesh nothing would ever have
+  used. A check that can only produce false alarms is worse than no check, and this one
+  had a real cost: `RoomLab`'s two `panelMesh` cases were asserting on that behaviour, so
+  the suite was defending it.
+
+  Removed with them: `CheckDoorTemplates`/`CheckTemplate`, which asserted three template
+  names the API used when it *built* doors. `FsmImport` already resolves the template each
+  FSM document actually names and reports one this build lacks — narrower and wider at
+  once, since it checks what rooms really use and runs for every FSM, including a dead-end
+  room's `deadendfinder`, which the old check never reached (it was gated on doors > 0).
+  Also gone: `RoomBuilder.FindMeshFromBundles` (only the dead validator called it) and the
+  `DoorInset` constant.
+
+  `DoorDefinition` is now `direction`, `inset`, `offset` — exactly what the exporter emits.
+  The eight-stock-template survey that justified fixing the door model moved to
+  `games/blue-prince/doors-system.md`.
 - **Refuse an export where a `Door Code` has no FSM entry targeting it.** A door with no
   document is inert, and inert looks exactly like working until someone tries the door.
 

@@ -318,17 +318,6 @@ namespace RoomLab
 
             // Multi-category rooms are the common real case - Aquarium carries
             // seven - so a room listing several must match on any one of them.
-            // Namespacing. A bare name must resolve within the room's OWN
-            // bundle; a name qualified for a bundle that does not exist must
-            // NOT silently fall back to a same-named asset elsewhere, which is
-            // the collision this scoping was added to remove.
-            total++; if (ExpectWarn("panelMesh qualified to a missing bundle",
-                d => d.Doors[0].PanelMesh = "no-such-bundle:DoorPanel",
-                "DOOR_MESH_NOT_FOUND")) passed++;
-            total++; if (ExpectNoWarn2("bare panelMesh resolves in its own bundle",
-                d => d.Doors[0].PanelMesh = "DoorPanel",
-                "DOOR_MESH_NOT_FOUND")) passed++;
-
             total++; if (ExpectNoWarn2("multi-category room in SHOPS LIST",
                 d => { d.TypeText = "<color=#0093ec>Blueprint</color>, <color=#fff>Shop</color>";
                        d.Pools = new List<string> { "SHOPS LIST" }; },
@@ -594,8 +583,12 @@ namespace RoomLab
                 copy.Add(new DoorDefinition
                 {
                     Direction = d.Direction,
-                    PlaceholderPanel = d.PlaceholderPanel,
-                    PanelMaterial = d.PanelMaterial,
+                    // Inset and Offset were NOT copied here while the art fields were,
+                    // so every cloned door silently reverted to the 4.326 default and the
+                    // DOOR_INSET_OUTSIDE / DOOR_OFFSET_OUTSIDE cases could not have been
+                    // testing what they claimed. Copy the whole record.
+                    Inset     = d.Inset,
+                    Offset    = d.Offset,
                 });
             }
             return copy;

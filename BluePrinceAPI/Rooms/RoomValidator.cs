@@ -154,8 +154,6 @@ namespace BluePrinceAPI
             // with the static checks above.
             if (def.Doors != null && def.Doors.Count > 0)
             {
-                CheckDoorTemplates(report);
-
                 for (var i = 0; i < def.Doors.Count; i++)
                 {
                     var door = def.Doors[i];
@@ -191,56 +189,6 @@ namespace BluePrinceAPI
                             "the corner of its own wall.",
                             "offset 0 centres the door, and every stock door was centred to " +
                             "within 0.02.");
-                    }
-
-                    // Frame and handle meshes are OPTIONAL - 33 stock doors have
-                    // no frame mesh at all - so silence when unset is correct.
-                    // A name that does not resolve still warns, because that is
-                    // a typo rather than a choice.
-                    CheckDoorMesh(report, i, "frameMesh",  door.FrameMesh,
-                        "the frame will be invisible; its jamb colliders still apply",
-                        def.SourceBundle);
-                    CheckDoorMesh(report, i, "handleMesh", door.HandleMesh,
-                        "the handle will be invisible; it is still created and still tweened " +
-                        "by the door-model FSM",
-                        def.SourceBundle);
-
-                    // A named panel mesh that does not resolve is a warning, not
-                    // an error: the door still works, it just falls back to the
-                    // placeholder. Distinguish "still loading" from "wrong name",
-                    // because they need opposite fixes.
-                    if (!string.IsNullOrWhiteSpace(door.PanelMesh) &&
-                        RoomBuilder.FindMeshFromBundles(door.PanelMesh, def.SourceBundle) == null)
-                    {
-                        if (!BundleLoader.AllDone)
-                        {
-                            report.Warn("DOOR_MESH_PENDING",
-                                $"doors[{i}].panelMesh '{door.PanelMesh}' is not available yet - " +
-                                $"{BundleLoader.PendingCount} bundle(s) still loading.",
-                                "the room will be built with the placeholder slab. Load bundles " +
-                                "from your plugin's Load() so they are ready before rooms register.");
-                        }
-                        else if (BundleLoader.HasAsset(door.PanelMesh))
-                        {
-                            report.Warn("DOOR_MESH_WRONG_TYPE",
-                                $"doors[{i}].panelMesh '{door.PanelMesh}' exists in a bundle but is not a Mesh.");
-                        }
-                        else
-                        {
-                            report.Warn("DOOR_MESH_NOT_FOUND",
-                                $"doors[{i}].panelMesh '{door.PanelMesh}' was not found in any loaded bundle.",
-                                "the placeholder slab is used instead. Check the asset name matches " +
-                                "the mesh's name in the bundle, not its file path.");
-                        }
-                    }
-
-                    if (door.PlaceholderPanel &&
-                        RoomBuilder.FindMaterial(door.PanelMaterial) == null)
-                    {
-                        report.Warn("DOOR_MATERIAL_NOT_FOUND",
-                            $"doors[{i}].panelMaterial '{door.PanelMaterial}' does not resolve.",
-                            "the placeholder panel renders with the default material, " +
-                            "which is magenta under URP.");
                     }
 
                     // A door object on a side the Room component calls Closed is
@@ -399,23 +347,16 @@ namespace BluePrinceAPI
         /// with no logic in it, which is a door-shaped object that cannot be
         /// opened, and the game logs nothing.
         /// </summary>
-        private static void CheckDoorTemplates(ValidationReport report)
-        {
-            CheckTemplate(report, "doorFsm",       DoorDefinition.DoorFsmTemplate);
-            CheckTemplate(report, "doorModel",     DoorDefinition.DoorModelTemplate);
-            CheckTemplate(report, "deadEndFinder", DoorDefinition.DeadEndFinderTemplate);
-        }
-
-        private static void CheckTemplate(ValidationReport report, string what, string templateName)
-        {
-            if (RoomBuilder.FindFsmTemplate(templateName) != null) return;
-
-            report.Error("DOOR_TEMPLATE_NOT_FOUND",
-                $"no FsmTemplate named '{templateName}' exists ({what}).",
-                "the door skeleton is built with no logic in it - a door-shaped object " +
-                "that cannot be opened, with nothing logged. This is a fixed template " +
-                "name, so a failure here means the game changed, not the room.");
-        }
+        // CheckDoorTemplates / CheckTemplate lived here. They asserted that
+        // `doorfsm-new`, `Basic Door B` and `deadendfinder` exist in this build - the
+        // three templates the API used when it CONSTRUCTED doors.
+        //
+        // Doors are authored now, and each ships an FSM document naming its own
+        // template in `component.template`. FsmImport resolves that name and records a
+        // problem when the build lacks it, which is both narrower and wider than what
+        // was here: it checks the template a room ACTUALLY names rather than three we
+        // assumed, and it runs for every FSM - including a dead-end room's
+        // `deadendfinder`, which this never reached because it was gated on doors > 0.
 
 
         /// <summary>
@@ -612,38 +553,6 @@ namespace BluePrinceAPI
             return null;
         }
 
-        /// <summary>
-        /// Warn about an optional door mesh that was NAMED but does not resolve.
-        /// Unset is silent - the frame and handle are genuinely optional.
-        /// </summary>
-        private static void CheckDoorMesh(ValidationReport report, int index,
-                                          string field, string meshName, string consequence,
-                                          string ownerBundle = null)
-        {
-            if (string.IsNullOrWhiteSpace(meshName)) return;
-            if (RoomBuilder.FindMeshFromBundles(meshName, ownerBundle) != null) return;
-
-            if (!BundleLoader.AllDone)
-            {
-                report.Warn("DOOR_MESH_PENDING",
-                    $"doors[{index}].{field} '{meshName}' is not available yet - " +
-                    $"{BundleLoader.PendingCount} bundle(s) still loading.",
-                    consequence + ". Load bundles from your plugin's Load() so they are " +
-                    "ready before rooms register.");
-            }
-            else if (BundleLoader.HasAsset(meshName))
-            {
-                report.Warn("DOOR_MESH_WRONG_TYPE",
-                    $"doors[{index}].{field} '{meshName}' exists in a bundle but is not a Mesh.",
-                    consequence + ".");
-            }
-            else
-            {
-                report.Warn("DOOR_MESH_NOT_FOUND",
-                    $"doors[{index}].{field} '{meshName}' is in no loaded bundle.",
-                    consequence + ".");
-            }
-        }
 
         private static string ExpectedRotator(RoomComponentDefinition room)
         {
