@@ -519,6 +519,19 @@ Collected rather than done. Each is a papercut in authoring, not a gap in capabi
   removed wholesale; what replaced them is `CheckMaterials`, which warns per renderer with
   no material — a condition that IS always wrong, rather than one that fired three times
   per export on a correct room.
+- ~~`deploy.ps1` never checked the bundle against the EXPORTER~~ — ✅ fixed (guard 4c).
+  Guard 4b compares project → build output → deployed and refuses on drift, which is
+  what it was added for. But that chain can be perfectly self-consistent while every
+  link is stale, because nothing looked at where the content came from. It demonstrated
+  itself on 2026-08-06: the script reported `'bundles' content current` over an
+  `example_room` **45 minutes and 8 bytes behind Unity's export**, and all three copies
+  agreed with each other the whole time.
+
+  Guard 4c hashes the project's bundles against `$BundleSource` — the Unity project's
+  output directory, a machine-specific path like `$GameRoot` — and refuses on drift. It
+  SKIPS rather than fails when that directory is absent, since it lives outside the repo
+  and will not exist on another machine or in CI. Verified both ways: passes in sync,
+  refuses when the exporter is deliberately put ahead.
 - ~~`DoorDefinition`'s four dead trait fields~~ — ✅ done, and the entry undercounted twice
   over. The four TRAIT fields had already gone on 2026-08-02; what was actually left was
   **eight ART fields** — `panelMesh`, `placeholderPanel`, `panelMaterial`, `frameMesh`,

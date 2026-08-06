@@ -37,7 +37,12 @@ param(
     [string] $Configuration = 'Debug',
     [switch] $AllowNonDebug,
     [ValidateSet('BluePrinceAPI', 'RoomLab')]
-    [string[]] $Project
+    [string[]] $Project,
+
+    # Where the Unity exporter WRITES its bundles - the head of the chain. This is
+    # machine-specific, like $GameRoot above; override it, or pass '' to skip the
+    # check. See games/blue-prince/environment.md, "Where things live".
+    [string] $BundleSource = "C:\Users\fako9\Documents\Blue Prince Misc\AssetBundleTest\Bundles"
 )
 
 $ErrorActionPreference = 'Stop'
@@ -171,6 +176,38 @@ foreach ($p in $allProjects) {
             Fail "$($p.Name): '$sub' content differs from the build output. Rebuild first."
         }
         Ok "'$sub' content current"
+
+        # --- Guard 4c: content matches what the EXPORTER produced -----------
+        # Guard 4b compares project -> build output -> deployed, and that chain can
+        # be perfectly consistent while every link is stale, because it never looks
+        # at where the content CAME FROM. Not hypothetical: this script reported
+        # "'bundles' content current" over an example_room that was 45 minutes and
+        # 8 bytes behind Unity's export, and all three copies agreed with each
+        # other the whole time.
+        #
+        # SKIPPED, not failed, when $BundleSource is absent - it lives outside this
+        # repo and will not exist on another machine or in CI.
+        if ($sub -eq 'bundles' -and $BundleSource -and (Test-Path $BundleSource)) {
+            $drift = @()
+            foreach ($f in @(Get-ChildItem -Path $projContent -File)) {
+                $origin = Join-Path $BundleSource $f.Name
+                # Only files the exporter actually owns. A bundle here and not
+                # there is fine: this repo may ship content built elsewhere.
+                if (-not (Test-Path $origin)) { continue }
+                if ((Get-FileHash $f.FullName -Algorithm SHA256).Hash -ne
+                    (Get-FileHash $origin     -Algorithm SHA256).Hash) {
+                    $drift += $f.Name
+                }
+            }
+            if ($drift) {
+                Write-Host ""
+                $drift | ForEach-Object { Write-Host "      behind the exporter: $sub\$_" -ForegroundColor Yellow }
+                Fail ("$($p.Name): '$sub' is older than Unity's export. Copy from " +
+                      "$BundleSource, then rebuild. (Re-export in Unity first if that " +
+                      "output is itself stale.)")
+            }
+            Ok "'$sub' matches the exporter"
+        }
     }
 
     # --- Guard 5: target not locked (game closed) ---------------------------
