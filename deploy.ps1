@@ -248,8 +248,35 @@ foreach ($item in $plan) {
                     Fail "$($item.Name): content copy mismatch on '$rel'."
                 }
             }
+
+            # PRUNE what the build no longer produces.
+            #
+            # Copying alone leaves a removed file deployed forever. That is not
+            # cosmetic: a stale bundle stays loadable, so a room deleted from the
+            # project keeps registering, and the next person to read the plugins
+            # folder sees content no source produces. Hit exactly this when
+            # `blueprince-doors` was retired - it sat in the deployed folder until
+            # removed by hand, and the deploy reported "2 file(s) verified" while
+            # three were present.
+            #
+            # Only ever inside a Content folder we own, and only files the build
+            # does not produce. Directories are left alone.
+            $keep = @{}
+            foreach ($f in $files) {
+                $keep[$f.FullName.Substring($csrc.Length).TrimStart('\')] = $true
+            }
+            $pruned = 0
+            foreach ($f in @(Get-ChildItem -Path $cdst -File -Recurse)) {
+                $rel = $f.FullName.Substring($cdst.Length).TrimStart('\')
+                if ($keep.ContainsKey($rel)) { continue }
+                Remove-Item $f.FullName -Force
+                Write-Host "      pruned: $sub\$rel (not in build output)" -ForegroundColor Yellow
+                $pruned++
+            }
+
             Write-Host "  DEPLOYED " -ForegroundColor Black -BackgroundColor Green -NoNewline
-            Write-Host " $($item.Name)/$sub  $($files.Count) file(s) verified"
+            Write-Host " $($item.Name)/$sub  $($files.Count) file(s) verified" -NoNewline
+            if ($pruned -gt 0) { Write-Host ", $pruned pruned" } else { Write-Host "" }
         }
     }
 }
