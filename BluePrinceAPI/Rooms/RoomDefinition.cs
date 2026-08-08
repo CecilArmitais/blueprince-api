@@ -127,8 +127,19 @@ namespace BluePrinceAPI
         /// persists. `RARITY OVERRIDE` is a third thing again, an int written
         /// from ~30 sites in PLAN PICKER for day and character adjustments.
         ///
-        /// No FSM reads BaseRarity at all - that is C#-side, and it is what
-        /// decides which tier's pools a room belongs to.
+        /// No FSM reads BaseRarity at all - that is C#-side. Measured, not
+        /// assumed: 12,050 FSMs serialised, zero name it, with three positive
+        /// controls hitting and 1,939 Get/SetProperty actions proving a C# field
+        /// read would have been visible.
+        ///
+        /// CORRECTED: this comment used to add "and it is what decides which
+        /// tier's pools a room belongs to". It does not. Pool membership is
+        /// authored and static - no ArrayListAdd/Remove anywhere is gated on a
+        /// rarity value. BaseRarity feeds the DRAW: RoomDeckMixer.
+        /// ShuffleDeckByRarity against a week x slot x rank probability table,
+        /// plus RoomDraftHelper's DeckMixThresholdByRarity_Free/_Gems. Changing a
+        /// room's rarity reweights it inside every pool it is already in and
+        /// moves it into none.
         ///
         /// So these are the AUTHORED TIER and its CURRENT VALUE. Letting an
         /// author set them independently only creates the possibility of a card
