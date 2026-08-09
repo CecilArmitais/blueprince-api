@@ -338,6 +338,31 @@ namespace BluePrinceAPI
                 stringVars[i] = strings[i];
             vars.StringVariables = stringVars;
 
+            // THE ENGINE IS READ AS WELL AS RoomTemplate, AND THEY ARE NOT THE SAME SOURCE.
+            //
+            // Setting RoomTemplate.GemCost is NOT enough. A room built without these
+            // drafted for FREE and showed no price in the room directory, while
+            // RoomDatabase happily reported GemCost=1 the whole time - because the deck
+            // builder reads the TEMPLATE and the card/directory read the ENGINE. Measured
+            // 2026-08-09 on the live game: every stock engine sampled (KITCHEN, NURSERY)
+            // carries exactly these two ints and these two bools, and a generated engine
+            // carried zero of either.
+            //
+            // The other three are at their stock values rather than omitted. Nothing in
+            // this API models a rarity override or pool removal, so there is no definition
+            // field to read them from - but shipping an engine that is SHAPED like a stock
+            // one costs nothing and avoids the next instance of this same bug, where a
+            // reader assumes a variable exists because it always has.
+            var intVars = new Il2CppReferenceArray<FsmInt>(2);
+            intVars[0] = MakeIntVar("GEM COST", def.GemCost);
+            intVars[1] = MakeIntVar("RARITY OVERRIDE", 0);
+            vars.IntVariables = intVars;
+
+            var boolVars = new Il2CppReferenceArray<FsmBool>(2);
+            boolVars[0] = MakeBoolVar("POOL REMOVAL", false);
+            boolVars[1] = MakeBoolVar("RARITY OVERRIDE IGNORE", false);
+            vars.BoolVariables = boolVars;
+
             // The DRAFT CARD reads these, not RoomTemplate.Icon. Every stock
             // engine carries eight - NORTH/SOUTH/EAST/WEST plus a _textless
             // variant of each - and the game picks one by the room's drafted
@@ -569,6 +594,24 @@ namespace BluePrinceAPI
         {
             var v = new FsmString(name);
             v.Value = value ?? string.Empty;
+            return v;
+        }
+
+        // NAME GOES IN THE CONSTRUCTOR. Assigning `.Name` afterwards silently does not
+        // take: a live probe that built these with `v.Name = "GEM COST"` produced two
+        // variables with the right VALUES and empty names, which reads as "the variable
+        // is there" in a dump that only prints values.
+        private static FsmInt MakeIntVar(string name, int value)
+        {
+            var v = new FsmInt(name);
+            v.Value = value;
+            return v;
+        }
+
+        private static FsmBool MakeBoolVar(string name, bool value)
+        {
+            var v = new FsmBool(name);
+            v.Value = value;
             return v;
         }
 
