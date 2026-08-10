@@ -83,7 +83,7 @@ and validation.
 
 ### Queued 2026-08-10 — laid out by the author, not yet started
 
-Four items, in the order given. **None of these has been scoped or investigated yet**;
+Five items, in the order given. **None of these has been scoped or investigated yet**;
 this is the intent captured at the end of a session, so the notes under each are only
 pointers to where the relevant work already sits — not a plan, and not a statement of
 what the author has in mind.
@@ -111,6 +111,37 @@ what the author has in mind.
    sections, and the API side that resolves them. Untouched by the component refactor:
    the four phases deliberately stopped at the PlayMaker block, and the open question of
    whether those two fields belong under Advanced was never answered.
+
+5. **Is the Room Directory headline coloured by room type?** — RESEARCH, unconfirmed
+
+   The author's recollection, to be checked rather than assumed: for most room types the
+   directory headline is drawn in that type's colour, with `Blueprint` excluded and
+   `Blackprint` possibly also.
+
+   Why it matters here. `BpRoom.Headline` is passed through to the manifest **untouched** —
+   `RoomExporter` runs `StrIf(sb, "headline", room.Headline)`, with no colourising step.
+   Only `TypeText` gets `RoomTypeLine.Colourise`. So if the game does colour headlines and
+   does it from authored markup rather than at draw time, every custom room's directory
+   entry is currently the wrong colour, silently, and nothing would report it.
+
+   The colours already exist in `RoomTypeLine.ColourOfToken`, keyed by token text:
+
+   ```
+   Blueprint  #0093ec    Bedroom   #9A6FCF    Hallway    #E78F52
+   Green Room #52B74F    Shop      #D2BE60    Red Room   #C20F00
+   Blackprint #6A6E7B    Dead End  #6A6E7B    Addition   #FFEDA3    Puzzle #53A8A5
+   ```
+
+   Three things to separate, because they lead to different fixes: whether the colour is
+   **authored into the headline string** on stock rooms or **applied at draw time** from
+   the room's category; if authored, which categories carry it and which do not; and what
+   a room with two categories does, since three stock engines carry two and AQUARIUM
+   carries all seven. Read stock `Headline` values directly rather than inferring from
+   screenshots.
+
+   Note the interaction with a room whose category we cannot detect: the type line is
+   matched with `StringContains`, so a headline colour derived from it would inherit the
+   same "spelling is what counts" rule.
 
 ### The room component refactor — decided 2026-08-09
 
