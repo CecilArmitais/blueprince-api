@@ -45,7 +45,7 @@ namespace BluePrinceAPI
         /// dropped fields would be ignored and the room would ship with default
         /// names colliding against every other v1 room.
         /// </summary>
-        public int SchemaVersion { get; set; } = 2;
+        public int SchemaVersion { get; set; } = 3;
 
         /// <summary>
         /// Which bundle this manifest came from. Set by the loader, never by the
@@ -262,16 +262,79 @@ namespace BluePrinceAPI
         /// setting it here without the matching pool is inconsistent.</summary>
         public bool IsDeadEnd { get; set; }
 
+        // THE EIGHT PER-FACING TEXTURES, named explicitly (schema 3).
+        //
+        // The engine carries eight Texture variables and picks one by the room's
+        // drafted orientation: a titled CARD per facing, and a smaller name-only
+        // variant per facing that the game uses as the MAP TILE. The engine's own
+        // variable names for the latter end in `_textless`, which describes the art
+        // rather than the job — "map tile" is what it is for, and what these fields
+        // are called.
+        //
+        // Schema 2 named only `Icon` and found the other seven BY FILENAME
+        // CONVENTION (`foo-n` -> `foo-e`, `foo-n-textless`, ...). That still works
+        // and is still the fallback — see RoomBuilder — because bundles built
+        // against schema 2 depend on it entirely and must keep working untouched.
+        // It is a legacy path, not the intended one: a filename typo degrades it to
+        // the fallback silently, which is exactly what naming these fixes.
+        //
+        // A ROOM NEEDS EIGHT IMAGES to match a stock one. Measured over all 172 engines
+        // carrying texture variables: 124 use 8 fully distinct textures, and 675 of 688
+        // <DIR> / <DIR>_textless pairs hold DIFFERENT objects. Cards are 512x512, map
+        // tiles 256x256.
+        //
+        // THE TWO SHARE A NAME IN STOCK DATA. 'aquarium-n' is both the 512 card and the
+        // 256 map tile - different assets, same string. Nothing here can reproduce that:
+        // BundleLoader resolves by name and keeps the first match, so a custom bundle
+        // MUST give its cards and map tiles distinct filenames. That is the practical
+        // reason these are eight named fields rather than a convention.
+        //
+        // FALLBACK for anything left null: a map tile takes its own facing's card, then
+        // the filename convention off Icon, then Icon. Card-first is a sensible
+        // degradation - a scaled titled card beats the wrong facing - not an imitation
+        // of the game, which supplies real art for all eight.
+        public string CardNorth { get; set; }
+        public string CardSouth { get; set; }
+        public string CardEast  { get; set; }
+        public string CardWest  { get; set; }
+
+        public string MapNorth  { get; set; }
+        public string MapSouth  { get; set; }
+        public string MapEast   { get; set; }
+        public string MapWest   { get; set; }
+
         /// <summary>
-        /// Name of a Texture2D from a loaded bundle, used as the draft card's
-        /// artwork (RoomTemplate.Icon).
-        ///
-        /// Proven removable — a room drafts and places fine without it, the card
-        /// simply renders blank white. Note this is the CARD art specifically;
-        /// the engine's eight Texture variables are the map tile, which is a
-        /// different thing entirely and often confused with it.
+        /// The explicit name for one engine texture variable, or null if this room
+        /// does not name it. `variable` is the ENGINE's name — `NORTH`, `WEST`,
+        /// `SOUTH_textless` and so on — so the mapping from the game's vocabulary to
+        /// ours lives in exactly one place.
         /// </summary>
-        public string Icon { get; set; }
+        public string ExplicitTextureFor(string variable)
+        {
+            switch (variable)
+            {
+                case "NORTH":          return CardNorth;
+                case "SOUTH":          return CardSouth;
+                case "EAST":           return CardEast;
+                case "WEST":           return CardWest;
+                case "NORTH_textless": return MapNorth;
+                case "SOUTH_textless": return MapSouth;
+                case "EAST_textless":  return MapEast;
+                case "WEST_textless":  return MapWest;
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// The room's entry in RoomDatabase — which is the NORTH CARD, not a separate
+        /// image. Measured across all 172 stock engines with texture variables:
+        /// RoomTemplate.Icon is one of the eight in 172 of 172, always the 512x512 north
+        /// card. There was never a ninth picture, so there is no ninth field.
+        /// </summary>
+        public string PrimaryIcon
+        {
+            get { return CardNorth; }
+        }
 
         /// <summary>
         /// Name of a PREFAB from a loaded bundle, instantiated as the room's

@@ -363,42 +363,73 @@ namespace BluePrinceAPI
             boolVars[1] = MakeBoolVar("RARITY OVERRIDE IGNORE", false);
             vars.BoolVariables = boolVars;
 
-            // The DRAFT CARD reads these, not RoomTemplate.Icon. Every stock
-            // engine carries eight - NORTH/SOUTH/EAST/WEST plus a _textless
-            // variant of each - and the game picks one by the room's drafted
-            // orientation, which is why Corridor has 'corridor-ns' on N/S and
-            // 'corridor-ew' on E/W. A room with Icon set but no Texture
-            // variables draws a blank white card, which is exactly what
-            // happened here before these were added.
-            var icon = BundleLoader.FindTexture(def.Icon, def.SourceBundle);
-            if (icon != null)
+            // THE EIGHT ENGINE TEXTURES. The game picks one by the room's drafted
+            // orientation: a titled CARD per facing, and a smaller MAP TILE per facing
+            // (the engine's own variable names for the latter end in `_textless`).
+            //
+            // Measured over all 172 stock engines carrying texture variables: 169 fill
+            // all eight, 124 use eight fully DISTINCT textures, and 675 of 688
+            // card/tile pairs hold different objects. Cards are 512x512, tiles 256x256.
+            // Stock names the two the same - 'aquarium-n' is both - which our bundles
+            // cannot do, since BundleLoader resolves by name and keeps the first match.
+            // Hence eight named fields rather than any convention.
+            var texNames = new[]
             {
-                var texNames = new[]
+                "NORTH", "SOUTH", "EAST", "WEST",
+                "NORTH_textless", "SOUTH_textless", "EAST_textless", "WEST_textless"
+            };
+
+            var resolved = new Texture[texNames.Length];
+            var named = 0;
+            var anyResolved = false;
+            for (var i = 0; i < texNames.Length; i++)
+            {
+                var name = def.ExplicitTextureFor(texNames[i]);
+                if (!string.IsNullOrWhiteSpace(name))
                 {
-                    "NORTH", "SOUTH", "EAST", "WEST",
-                    "NORTH_textless", "SOUTH_textless", "EAST_textless", "WEST_textless"
-                };
+                    var t = BundleLoader.FindTexture(name, def.SourceBundle);
+                    if (t != null) { resolved[i] = t; named++; anyResolved = true; continue; }
+
+                    Plugin.Logger?.LogWarning(
+                        $"room '{def.Id}': texture '{name}' named for {texNames[i]} is not in the " +
+                        "bundle. Check it is referenced by the room so it ships.");
+                }
+
+                // A MAP TILE with no art of its own degrades to ITS OWN FACING'S card,
+                // so it shows the right picture at the wrong size rather than the wrong
+                // picture. This is the ONLY fallback - a card with no art stays null and
+                // renders blank, which is what the game does with a null slot anyway
+                // (three stock rooms ship one).
+                if (!texNames[i].EndsWith("_textless", System.StringComparison.Ordinal)) continue;
+
+                var facing = texNames[i].Substring(0, texNames[i].Length - 9);
+                var cardName = def.ExplicitTextureFor(facing);
+                if (string.IsNullOrWhiteSpace(cardName)) continue;
+
+                var ct = BundleLoader.FindTexture(cardName, def.SourceBundle);
+                if (ct != null) { resolved[i] = ct; anyResolved = true; }
+            }
+
+            if (anyResolved)
+            {
                 var textureVars = new Il2CppReferenceArray<FsmTexture>(texNames.Length);
-                var distinct = 0;
                 for (var i = 0; i < texNames.Length; i++)
                 {
-                    var oriented = ResolveOrientedIcon(def, texNames[i], icon);
-                    if (!ReferenceEquals(oriented, icon)) distinct++;
                     var tv = new FsmTexture(texNames[i]);
-                    tv.Value = oriented;
+                    tv.Value = resolved[i];
                     textureVars[i] = tv;
                 }
                 vars.TextureVariables = textureVars;
 
                 Plugin.Logger?.LogInfo(
-                    $"room '{def.Id}': engine card art set on {texNames.Length} texture variable(s) " +
-                    $"from '{def.Icon}' ({distinct} orientation-specific, " +
-                    $"{texNames.Length - distinct} falling back to it).");
+                    $"room '{def.Id}': engine art set on {texNames.Length} texture variable(s) - " +
+                    $"{named} named, {texNames.Length - named} left to fall back or blank.");
             }
-            else if (!string.IsNullOrWhiteSpace(def.Icon))
+            else
             {
                 Plugin.Logger?.LogWarning(
-                    $"room '{def.Id}': icon '{def.Icon}' did not resolve; the draft card will be blank.");
+                    $"room '{def.Id}': no card or map art resolved; its card and map tile " +
+                    "will render blank.");
             }
 
             fsm.variables = vars;
@@ -425,44 +456,6 @@ namespace BluePrinceAPI
         /// schema unchanged; the cost is that the textures must still be packed
         /// into the bundle explicitly, since nothing references them.
         /// </summary>
-        private static Texture ResolveOrientedIcon(RoomDefinition def, string variable,
-                                                   Texture fallback)
-        {
-            var name = def.Icon;
-            if (string.IsNullOrWhiteSpace(name)) return fallback;
-
-            // 'firelitcave-n' -> 'firelitcave'. Only strip a suffix that is really
-            // there; an Icon named plainly ('cave') keeps its whole name as the base.
-            var stem = name;
-            if (stem.Length > 2 && stem[stem.Length - 2] == '-')
-            {
-                var last = System.Char.ToLowerInvariant(stem[stem.Length - 1]);
-                if (last == 'n' || last == 'e' || last == 's' || last == 'w')
-                    stem = stem.Substring(0, stem.Length - 2);
-            }
-
-            var textless = variable.EndsWith("_textless", System.StringComparison.Ordinal);
-            var dir = variable.Substring(0, variable.Length - (textless ? 9 : 0));
-            var suffix = dir switch
-            {
-                "NORTH" => "n",
-                "SOUTH" => "s",
-                "EAST"  => "e",
-                "WEST"  => "w",
-                _       => null
-            };
-            if (suffix == null) return fallback;
-
-            // Textless first, then the titled card for that facing, then Icon.
-            if (textless)
-            {
-                var t = BundleLoader.FindTexture($"{stem}-{suffix}-textless", def.SourceBundle);
-                if (t != null) return t;
-            }
-
-            return BundleLoader.FindTexture($"{stem}-{suffix}", def.SourceBundle) ?? fallback;
-        }
-
         /// <returns>true if a record was added, false if one already existed.</returns>
         public static bool RegisterInDatabase(RoomDefinition def, GameObject engine,
                                               PlayMakerFSM engineFsm, GameObject prefab,
@@ -484,16 +477,21 @@ namespace BluePrinceAPI
 
             // Draft-card art. Optional: without it the card renders blank white,
             // which is a cosmetic result rather than a failure.
-            var icon = BundleLoader.FindTexture(def.Icon, def.SourceBundle);
+            //
+            // PrimaryIcon, not Icon: a schema 3 room may name its eight facings and
+            // skip the legacy Icon field entirely, and it should not get a blank
+            // database record for doing the newer thing. It falls back to the north
+            // card, which is the one a single-image room would have used anyway.
+            var icon = BundleLoader.FindTexture(def.PrimaryIcon, def.SourceBundle);
             if (icon != null)
             {
                 record.Icon = icon;
-                Plugin.Logger?.LogInfo($"room '{def.Id}': card icon from bundled texture '{def.Icon}'.");
+                Plugin.Logger?.LogInfo($"room '{def.Id}': card icon from bundled texture '{def.PrimaryIcon}'.");
             }
-            else if (!string.IsNullOrWhiteSpace(def.Icon))
+            else if (!string.IsNullOrWhiteSpace(def.PrimaryIcon))
             {
                 Plugin.Logger?.LogWarning(
-                    $"room '{def.Id}': icon '{def.Icon}' is not available; the draft card will be blank.");
+                    $"room '{def.Id}': icon '{def.PrimaryIcon}' is not available; the draft card will be blank.");
             }
 
             refs.Database.AddRoom(record);

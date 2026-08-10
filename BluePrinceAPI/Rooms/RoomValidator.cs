@@ -17,7 +17,9 @@ namespace BluePrinceAPI
     /// </summary>
     internal static class RoomValidator
     {
-        public const int SupportedSchemaVersion = 2;
+        /// <summary>Highest schema this build understands, and what the exporter writes.</summary>
+        public const int SupportedSchemaVersion = 3;
+
 
         /// <param name="def">definition to check</param>
         /// <param name="ownedPrefab">a prefab this API already created for this
@@ -50,6 +52,10 @@ namespace BluePrinceAPI
             }
 
             // --- Document-level ------------------------------------------------
+            // EXACT. Schema 3 replaced `icon` with eight named facings and dropped the
+            // filename-convention resolver, so a schema 2 manifest names art this build
+            // cannot find. Refused loudly rather than loaded into a room showing blank
+            // cards - the bundles that declare 2 are ours and get re-exported.
             if (def.SchemaVersion != SupportedSchemaVersion)
             {
                 report.Error("SCHEMA_UNSUPPORTED",

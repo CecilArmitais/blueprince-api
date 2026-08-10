@@ -58,8 +58,13 @@ namespace BluePrinceAPI
         public int? GemCost { get; set; }
         public bool? IsDeadEnd { get; set; }
 
-        /// <summary>Bundled Texture2D name for the draft card.</summary>
-        public string Icon { get; set; }
+        /// <summary>
+        /// Bundled Texture2D name for the north card, which is also the room's database
+        /// icon. The other seven facings are not overridable - an override exists to
+        /// retune a room at runtime, and swapping one facing out of eight would leave a
+        /// room whose art disagrees with itself.
+        /// </summary>
+        public string CardNorth { get; set; }
 
         /// <summary>
         /// Produce the definition to actually apply: the packaged one where this
@@ -84,7 +89,7 @@ namespace BluePrinceAPI
             if (!string.IsNullOrWhiteSpace(Name))        d.Name        = Name;
             if (GemCost.HasValue)                        d.GemCost     = GemCost.Value;
             if (IsDeadEnd.HasValue)                      d.IsDeadEnd   = IsDeadEnd.Value;
-            if (!string.IsNullOrWhiteSpace(Icon))        d.Icon        = Icon;
+            if (!string.IsNullOrWhiteSpace(CardNorth))   d.CardNorth   = CardNorth;
 
             return d;
         }
@@ -104,7 +109,7 @@ namespace BluePrinceAPI
             if (!string.IsNullOrWhiteSpace(Name))          parts.Add("name=" + Name);
             if (GemCost.HasValue)                          parts.Add("gemCost=" + GemCost.Value);
             if (IsDeadEnd.HasValue)                        parts.Add("isDeadEnd=" + IsDeadEnd.Value);
-            if (!string.IsNullOrWhiteSpace(Icon))          parts.Add("icon=" + Icon);
+            if (!string.IsNullOrWhiteSpace(CardNorth))     parts.Add("cardNorth=" + CardNorth);
             return parts.Count == 0 ? "<no changes>" : string.Join(", ", parts);
         }
     }
