@@ -81,8 +81,121 @@ and validation.
 
 ## Next
 
-Everything that previously sat here is done. Kept as a record of what was resolved and
-why, because two items were closed by a design decision rather than by being built:
+### The room component refactor — decided 2026-08-09
+
+`BpRoom` grew field by field and its inspector now reflects that. The changes below are
+decided, not proposed; what follows is the ORDER, which is chosen by what each costs
+rather than by how visible it is.
+
+**The ordering principle it replaces.** `BpRoom`'s field order was documented as
+*"FIELD ORDER MIRRORS RISK, not importance"* — silent-failure fields first. That is
+retired. It came from an era before `Create Room`, which now sets rotator and pools
+correctly and raises every warning at the point of authoring. The only way to reach a
+bad value is to hand-edit the component afterwards, which is an advanced act. Fields are
+reordered by **simplicity and frequency of use** instead.
+
+#### Phase 1 — subtractions. No re-authoring, nothing to redeploy.
+
+- **Remove `DeriveWallsFromDoors`** and the exporter branch behind it. Unchecking it
+  returns `Closed` for all four walls and bypasses the doorless-dead-end net, which is
+  unplaceable and silent — broken in every case rather than an alternative. See
+  *Wall configuration should be four dropdowns* under Deferred for what replaces it.
+- **Stop exposing `RoomSize`.** Fix it at 10 and hide the field until we know what the
+  game does with it. See *What `Room.RoomSize` actually controls* under Deferred.
+
+Unity drops removed fields silently, so this phase costs nothing and shrinks the surface
+the reorder in Phase 4 has to lay out.
+
+#### Phase 2 — API and schema, for per-direction art. ✅ BUILT
+
+The engine picks art by the room's drafted orientation, so one image shows the same
+picture whichever way the room is turned. Schema 2 named a single `Icon` and found the
+rest BY FILENAME CONVENTION (`foo-n` -> `foo-e`, `-textless`, ...), which also required
+listing them in `ExtraIcons` so the bundle's dependency closure packed them. Two invisible
+coupled mechanisms, and a filename typo degraded to a fallback with no error.
+
+**What shipped:**
+
+- `RoomDefinition` gains `CardN/S/E/W`, with the engine-variable mapping in one place
+  (`ExplicitTextureFor`). Schema **3**, checked for equality.
+- `Icon`, `ExtraIcons` and the filename-convention resolver are **gone**. There is no
+  ninth image: `RoomTemplate.Icon` is one of the facings in 172 of 172 stock engines,
+  always the north one, so `PrimaryIcon` simply returns `CardNorth`.
+- One real bug fixed on the way: the texture block was gated on `Icon != null`, so a room
+  naming its facings and no icon got ZERO texture variables and a blank card.
+- The absence warning lives on the COMPONENT (`BpRoomEditor`), never in export or import.
+  169 of 172 stock rooms fill every facing, so an empty one is worth saying; it is also
+  legal and degrades quietly, so nothing refuses over it.
+
+**Deprecated builds were deliberately NOT supported.** Schema 2 manifests are refused with
+`SCHEMA_UNSUPPORTED` rather than half-loaded into blank cards. `example_room` and
+`zelda_cave` are unloadable until re-exported; their generators are migrated and their art
+is untouched, so that is a re-export away.
+
+**Measured first, and it overturned two guesses.** Over all 172 engines with texture
+variables, compared by INSTANCE ID rather than by name:
+
+```
+169 fill every facing     3 leave some null      0 entirely null
+124 use 8 DISTINCT textures    675 of 688 <DIR>/<DIR>_textless pairs DIFFER
+cards 512x512     overlay 256x256     Icon is among them in 172/172
+```
+
+The titled and `_textless` assets **share a name** — `aquarium-n` is both — so a
+name-based comparison calls them identical. That mistake was made and corrected here.
+
+Authoring for the handheld map overlay came out of this phase and is deferred - see
+*The handheld map overlay* under Deferred.
+
+#### Phase 3 — component retyping. Costs one re-author and one export/deploy.
+
+- **`BaseRarity` → `RoomRarity` enum**, Commonplace/Standard/Unusual/Rare. Move the enum
+  from the Editor assembly to Runtime. **0 is not offered** — a room that should not be
+  drafted is one with no pools, and 0 risks a directory that displays a rarity for a room
+  that cannot be drawn.
+- **`RotatorTarget` → enum.** Six entries, not five: `__SYSTEM/the ROTATORS` also holds
+  `Dead End Rotator (90 degree cheat)`, a real working rotator that zero stock engines
+  use. Expose it labelled as unused rather than silently making it unreachable. The
+  dropdown carries the ROTATOR ONLY — walls and doors stay derived.
+- **Icon fields → eight explicit slots**, all nullable, consuming Phase 2's schema.
+
+The manifest keeps emitting a rotator STRING and a rarity INT, so the enums are
+presentation only and the API is unaffected by those two. Our three rooms need their
+values re-set once; one re-export and one deploy at the end of the phase, not three.
+
+#### Phase 4 — editor presentation. No serialization change, nothing to deploy.
+
+- **Pools → a checklist of the 11 assemblers.** A `PropertyDrawer` over the existing
+  `string[]`, so no schema involvement. No backwards compatibility required — the only
+  rooms that exist are ours and they are cheap to re-author.
+- **"Draft card" → "Room Directory".** Players know the system by that name, and the
+  technical distinction between card and directory is not one an author needs.
+- **Advanced Settings**, holding: Room Count, Rotator, Pools, Is Dead End, Room Type,
+  Fallback Material.
+- **Reorder the remaining fields** by simplicity and frequency of use.
+
+#### What is NOT changing, and why
+
+**`Id` and `Name` stay two fields.** They are not two spellings of one identity; they are
+keys to two different tables, and only one of them is the game's:
+
+| | binds where | evidence |
+|---|---|---|
+| `Name` → engine object name | **in the game** | `GetRoomByName` resolves by it, case-insensitively. It does NOT match `Headline` — tested against `AQUARIUM`, whose Headline is per-letter rich text. |
+| `Id` → prefab/shell name | **in our API only** | registration key, RoomLab's override string, bundle filename. The game holds the prefab as an OBJECT REFERENCE; the string route `RoomPrefabRef` is empty on all 173 rooms. |
+
+The stock convention is therefore **logical, not binding** — 106 of 170 prefab names match
+their engine name, and the 64 that differ are the upgrade-disk variants, where several
+engines deliberately share one prefab. Nothing resolves a prefab by name, which is what
+makes that sharing possible at all. See *Upgrade disk support* under Long term.
+
+Worth auto-filling `Id` from `Name` while untouched, then leaving it alone once edited —
+convenience without coupling.
+
+### Previously in this section — all done
+
+Kept as a record of what was resolved and why, because two items were closed by a design
+decision rather than by being built:
 
 1. ~~**Registration lifecycle**~~ — **DONE and verified in game.** `Load(activate:)`,
    `Add` / `AddImmediately` / `AddToday` / `Remove` / `RemoveImmediately` /
@@ -431,6 +544,84 @@ measured and are worth starting from:
 Adding a rule here needs the mechanic understood first, not just the composition
 counted. A warning that names a constraint without knowing its consequence is worse
 than none.
+
+### What `Room.RoomSize` actually controls — RESEARCH, and not editable until it is known
+
+`BpRoom.RoomSize` is currently an editable float defaulting to 10, described as the grid
+footprint. We do not know what the game does with it, so it should NOT be author-facing
+until we do — an author who raises it has no way to predict the result.
+
+Measured across all 117 live `Room` components (2026-08-09):
+
+```
+RoomSize    116 x 10.0        1 x 15.0   (Conservatory, and it is RoomType Generic)
+```
+
+**It is not what makes a room break through the mansion wall.** That was the natural
+guess and it is wrong: the wall-breakers are a ROOM TYPE — `Border_buster`, carried by
+`Morning Room`, `Tunnel`, `Greenhouse` and `Antechamber` — and all four sit at RoomSize
+**10.0**. Conservatory is the only size outlier and is not a border-buster.
+
+It also cannot be tile occupancy, or a 15-wide room would not fit the grid the other 116
+share. So the honest position is that one room disagrees and we do not know why.
+
+The research: read `Room.RoomSize` at every consumer — placement, culling bounds, camera,
+the `_COLLIDERS` fit — and compare Conservatory against a Generic 10 room in the same
+slot. Until then, ship it fixed at 10 and hide the field.
+
+### Wall configuration should be four dropdowns — DEFERRED, replaces a removed toggle
+
+`BpRoom.DeriveWallsFromDoors` is being REMOVED rather than kept, because unchecking it is
+broken in every case rather than an alternative. The exporter's whole false branch is:
+
+```csharp
+if (!room.DeriveWallsFromDoors) return "Closed";
+```
+
+All four walls Closed — and it bypasses the doorless-dead-end net that otherwise forces
+`WallSouth = Door`. The result is exactly what the neighbouring comment warns about: no
+entrance, unplaceable, silent. There is no configuration in which `false` is the answer,
+so it is a footgun with no upside. Deriving from door markers stays, unconditionally.
+
+What should eventually replace it is **four per-wall dropdowns — Door / Window / Wall** —
+one per side, defaulting to the derived value and overridable. That is a real feature
+rather than a boolean, and it needs two things first:
+
+1. **Window support** — see *Window support — research first* below. `WallType.Window`
+   is accepted by the validator today, but nothing about the window itself is
+   established, so offering `Window` in a dropdown would let an author pick a value whose
+   in-game consequence we cannot describe.
+2. A decision on whether an override that DISAGREES with the door markers is an error or
+   a warning. The game's own rooms disagree with themselves in 9 cases, which is the
+   reason deriving was chosen in the first place.
+
+Until both land, walls are derived and there is no wall UI.
+
+### The handheld map overlay — DEFERRED, research first
+
+The eight engine texture slots are **four facings x two layers**, not eight images. Both
+layers are applied to every map tile: the 512 goes on the tile, the 256 on a
+`Textless overlay` child, and `ActivateGameObject` shows the overlay only when an
+`isHandheld` bool - set from `FurySdkCheckPlatformId` - is true. On desktop it is off,
+which is why a custom room's map tile shows its card art.
+
+Full trace in `games/blue-prince/card-art.md`.
+
+**No authoring field for it, on purpose.** A `SeparateHandheldArt` checkbox plus four
+slots was built and then removed: the feature is unverified from a desktop build, and a
+setting whose effect nobody can observe is how dead options accumulate - the same shape as
+`RARITY OVERRIDE`, `GetDraftList` and the other residue this project keeps finding. A
+room's four images serve both slots, which on desktop is indistinguishable from stock.
+
+**Before it becomes a feature, establish:** whether the overlay is reachable outside a
+handheld build at all; whether `FurySdkCheckPlatformId` can be satisfied on desktop (or
+the overlay object forced active) well enough to verify art end to end; and whether any
+stock room's overlay differs from its card by more than the text, which decides whether
+authors need separate art or just a smaller export.
+
+`RoomDefinition` still carries `MapN/S/E/W` and resolves an unnamed overlay slot to the
+matching facing's card. The exporter never emits them, so they are inert - and they are
+where this lands if it is picked up.
 
 ## Editor UI refinement
 
@@ -946,6 +1137,53 @@ Note the FSM instance data is **per-instance, not shared with the template** - v
 by writing a sentinel into one door's tween and confirming two stock doors on the same
 template were unaffected, then restoring. So per-door tuning is safe and does not
 retune the game's own doors.
+
+### Upgrade disk support — several engines, one prefab
+
+The game's mechanism for room variants. An upgrade disk changes what a room DOES without
+changing what it looks like, and the way it does that is a shape our model cannot express.
+
+**What is already established**, from two independent directions:
+
+*From the item side* (`games/blue-prince/item-spawning.md`) — a family of **16
+`Upgrade <room>` ints** lives on `Global Persitent Manager`, on `PLAN PICKER`, and on the
+computer's `UPGRADE - SELECTION` screen. Fifteen name rooms; `Upgrade Tally` is a counter:
+
+```
+Aquarium  Billiard  Boudoir  Bunk Room  Cloister  Closet  Courtyard  Guest Bedroom
+Hallway  Mail Room  Nook  Nursery  Parlor  Spare Room  Storeroom
+```
+
+`UPGRADE DISK` is pooled at **x16**, matching that family exactly. It is save-system
+state, not anything a room prefab carries.
+
+*From the room side* (measured 2026-08-09) — 64 of 170 engines have a prefab whose name
+differs from their own, and the pattern is that **several ENGINES share one PREFAB**:
+
+```
+AQUARIUM (golfish) / (starfish) / (electric eel)   ->  Aquarium
+BOUDOIR (walk) / (par) / (obs)                     ->  Boudoir
+BUNK ROOM keys                                     ->  Bunk Room
+COURTYARD (gems) / (digs) / (corriyard)            ->  Courtyard
+MAIL ROOM (sameday) / (nocontact) / (freight)      ->  Mail Room
+CLOISTER OF RYNNA / JOYA / DAUJA / VEIA / MILA ...  ->  Cloister
+```
+
+Every family there is in the upgrade list. That correspondence is the cross-check: the
+variant engines ARE the upgrade variants.
+
+**Why our model cannot express it.** `BpRoom.Id` is simultaneously the API registration
+key, the bundle filename AND the synthesised prefab's name, so one `Id` means exactly one
+prefab. A variant needs N engines pointing at one prefab. Splitting those roles — a
+prefab/shell identity distinct from the registration identity — is the prerequisite, and
+it is a schema change, not a UI one.
+
+**Unknown and needed before any of it:** how a disk SELECTS between the variant engines at
+draft time (a pool swap, a rarity override, or an engine-level gate), whether the
+`Upgrade <room>` int is read by the draft or only by the shop screen, and whether a custom
+room can register into the upgrade family at all or whether the 16 are fixed. Research
+first, in the shape that worked for doors and for drafting: find the readers of one
+`Upgrade <room>` int and follow them.
 
 ## Room gameplay containers — three systems our rooms currently opt out of
 
