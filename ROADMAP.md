@@ -147,21 +147,47 @@ name-based comparison calls them identical. That mistake was made and corrected 
 Authoring for the handheld map overlay came out of this phase and is deferred - see
 *The handheld map overlay* under Deferred.
 
-#### Phase 3 — component retyping. Costs one re-author and one export/deploy.
+#### Phase 3 — component retyping. ✅ BUILT
 
-- **`BaseRarity` → `RoomRarity` enum**, Commonplace/Standard/Unusual/Rare. Move the enum
-  from the Editor assembly to Runtime. **0 is not offered** — a room that should not be
-  drafted is one with no pools, and 0 risks a directory that displays a rarity for a room
-  that cannot be drawn.
-- **`RotatorTarget` → enum.** Six entries, not five: `__SYSTEM/the ROTATORS` also holds
-  `Dead End Rotator (90 degree cheat)`, a real working rotator that zero stock engines
-  use. Expose it labelled as unused rather than silently making it unreachable. The
-  dropdown carries the ROTATOR ONLY — walls and doors stay derived.
-- **Icon fields → eight explicit slots**, all nullable, consuming Phase 2's schema.
+Two typed strings/ints became closed sets, because both had exactly one correct spelling
+and no way to say so.
 
-The manifest keeps emitting a rotator STRING and a rarity INT, so the enums are
-presentation only and the API is unaffected by those two. Our three rooms need their
-values re-set once; one re-export and one deploy at the end of the phase, not three.
+- **`BaseRarity` → `RoomRarity`**, Commonplace/Standard/Unusual/Rare. **0 is not offered**:
+  a room that should not be drafted is one with no pools, and 0 additionally risks a
+  directory showing a rarity for a room nothing can draw.
+- **`RotatorTarget` → `RoomRotator`**, five entries. The sixth rotator in the game,
+  `Dead End Rotator (90 degree cheat)`, is deliberately NOT offered — its direction table
+  is identical to the ordinary dead end's and it rotates rooms identically; the only
+  difference is that it draws the card from the room's EAST image, a fix for art authored
+  a quarter-turn off. That is a problem to fix in the art, and no shipped engine points at
+  it. See `games/blue-prince/room-anatomy.md`.
+- Both enums live in **Runtime** (`RoomEnums.cs`) because `BpRoom` needs them and a runtime
+  assembly cannot reference an editor one.
+
+**The wire format did not change, and that was verified rather than assumed.** The manifest
+still carries the game's exact rotator NAME and the 1-4 rarity INT. A re-export produced a
+manifest **byte-identical** to the one before the change, so the API needed no edit, no
+schema bump, and **no deploy** — the shipped bundle was already correct.
+
+**Serialization behaved exactly as the two choices predicted**, which is the reason the
+field name was kept:
+
+```
+BaseRarity     kept its NAME and its 1-4 values  ->  survived  (scene line unchanged)
+RotatorTarget  string -> enum, not compatible    ->  RESET     (Corner Rotator -> DeadEnd)
+```
+
+So the phase cost one field re-set on one room, not a re-author of everything. Had
+`BaseRarity` been renamed, every authored room would have silently reverted to Commonplace.
+
+**One check was deleted rather than relaxed.** `ExportValidation`'s "RotatorTarget is empty"
+error guarded a typed string, where empty and misspelt were both reachable and both
+softlock the game on the next draft. Neither state is authorable now, so the check has no
+failing input left. The API's validator still checks the manifest's string, which is where
+a hand-written definition could still get it wrong.
+
+The icon work listed here originally landed in Phase 2 instead, and as four fields rather
+than eight — see the handheld overlay deferral.
 
 #### Phase 4 — editor presentation. No serialization change, nothing to deploy.
 
