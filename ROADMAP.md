@@ -189,16 +189,35 @@ a hand-written definition could still get it wrong.
 The icon work listed here originally landed in Phase 2 instead, and as four fields rather
 than eight — see the handheld overlay deferral.
 
-#### Phase 4 — editor presentation. No serialization change, nothing to deploy.
+#### Phase 4 — editor presentation. ✅ BUILT
 
-- **Pools → a checklist of the 11 assemblers.** A `PropertyDrawer` over the existing
-  `string[]`, so no schema involvement. No backwards compatibility required — the only
-  rooms that exist are ours and they are cheap to re-author.
-- **"Draft card" → "Room Directory".** Players know the system by that name, and the
-  technical distinction between card and directory is not one an author needs.
-- **Advanced Settings**, holding: Room Count, Rotator, Pools, Is Dead End, Room Type,
-  Fallback Material.
-- **Reorder the remaining fields** by simplicity and frequency of use.
+No serialization change and nothing to deploy, and that was verified rather than assumed:
+a re-export produced a manifest **byte-identical** to the one before, and the scene did not
+even dirty. Reordering fields is safe because Unity serializes by NAME, not position.
+
+- **Pools are a checklist**, twelve places rather than an array of internal strings - the
+  eleven assemblers' exclusive feeds plus the outer draft. Each row shows the plain-English
+  place with the real pool name as its tooltip, since the array still holds those strings
+  and an author hand-editing later has to recognise them. Checked against the generator:
+  `RoomPools.For` can emit exactly those twelve, none missing and none unused.
+- **Anything unrecognised is shown, not dropped.** A room hand-edited into a pool outside
+  the twelve keeps it, with a note saying so. Silently deleting it on first inspector draw
+  would be the worst possible way to discover the list exists.
+- **"Draft card" is now "Room Directory"** throughout the author-facing text. Players know
+  the system by that name and the card/directory distinction is not one an author needs.
+  The phrase survives only in `RoomEnums.cs`, describing what a ROTATOR picks, where it is
+  the mechanism's name rather than a label.
+- **Advanced** folds away Rotator, Pools, Room Count, Is Dead End, Room Type and Fallback
+  Material - the six `Create Room` decides. They are CONTIGUOUS in `BpRoom`, so the editor
+  groups a range rather than matching six names, and a field added between them joins
+  Advanced by default.
+- **Field order is simplicity then frequency**: Identity, Room Directory, Drafting,
+  Advanced, PlayMaker.
+
+**The risk-ordering principle is formally retired**, and the reason is recorded on the
+component. It predates `Create Room`, which now sets rotator and pools together and raises
+every warning at the point of authoring - so the only route to a bad value is hand-editing
+the component, which is an advanced act, which is where those fields now live.
 
 #### What is NOT changing, and why
 
