@@ -614,6 +614,37 @@ The research: read `Room.RoomSize` at every consumer — placement, culling boun
 the `_COLLIDERS` fit — and compare Conservatory against a Generic 10 room in the same
 slot. Until then, ship it fixed at 10 and hide the field.
 
+### What `RoomType` selects — RESEARCH, and not editable until it is known
+
+`BpRoom.RoomType` was an editable string defaulting to `Generic`. It is now a **const**,
+the same treatment `RoomSize` got and for the same reason: a value an author cannot
+predict the consequence of should not be a control, and a const cannot leave a stale
+value behind in a scene saved while it *was* one.
+
+Nothing about behaviour changed. The exporter still writes `"roomType": "Generic"`, and a
+re-export of `my_room` after the change produced a **byte-identical manifest**.
+
+What we know:
+
+```
+Generic          147 of the game's 158 rooms
+Border_buster    Morning Room, Tunnel, Greenhouse, Antechamber
+Entrance / Garage / ... the remaining special cases
+```
+
+`Border_buster` is the only one whose effect is even guessed at — and that guess is a
+*by-product* of disproving a different theory (it is what actually makes a room break
+through the mansion wall, which `RoomSize` was wrongly assumed to do). We have never
+ablated any of them.
+
+The research: enumerate `RoomType` across all live `Room` components, then for each
+non-`Generic` value find its readers — placement, the exterior flags
+(`AlwaysOffExterior` / `IndirectOffExterior` sit right beside it in the component), map
+drawing, and the draft. A dropdown is only worth offering once each option can be
+described in a sentence an author can act on.
+
+Until then: `Generic` for every custom room, and no UI.
+
 ### Wall configuration should be four dropdowns — DEFERRED, replaces a removed toggle
 
 `BpRoom.DeriveWallsFromDoors` is being REMOVED rather than kept, because unchecking it is
