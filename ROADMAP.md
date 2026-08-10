@@ -81,6 +81,37 @@ and validation.
 
 ## Next
 
+### Queued 2026-08-10 — laid out by the author, not yet started
+
+Four items, in the order given. **None of these has been scoped or investigated yet**;
+this is the intent captured at the end of a session, so the notes under each are only
+pointers to where the relevant work already sits — not a plan, and not a statement of
+what the author has in mind.
+
+1. **Room pool formatting in the Create Room menu.** The room *component* checklist was
+   just renamed to author-facing places ("Central", "Front drafted from the East/West",
+   …) with a sentence each. `Create Room` still previews pools as the raw internal
+   strings, deliberately — see the comment above `RoomPools.For`'s call site in
+   `CreateRoom.cs` — so the two now disagree in style. `RoomPools.Describe` /
+   `RoomPools.Explain` are the pieces that would feed it.
+
+2. **Concerns with the outer room claims.** The current position, unchanged since it was
+   written: all eight stock outer rooms are dead ends; the outer draft has no gem deck
+   because the Rustic Door points `MASTER PICKER - OVERRIDE`'s `Array 1 G` and
+   `Array 2 G` at the same free `STANDALONE ARRAY`, while `STANDALONE G` holds four null
+   entries nothing assigns or reads. That drives `RoomPools.CanBeOuter` (dead end AND
+   `gemCost == 0`) and `OuterBlockedReason`. The specific concern was not stated.
+
+3. **Rework the Type Text tooltip.** Rewritten this session to cover what rich text costs
+   — a `<color=>` tag anywhere disables the exporter's colour pass *and* the icon pad,
+   and markup inside a keyword breaks the substring match. It is now the longest tooltip
+   on the component, which is likely the problem.
+
+4. **Rework how FSMs work.** The `Fsms` / `ArrayLists` arrays on `BpRoom`, their manifest
+   sections, and the API side that resolves them. Untouched by the component refactor:
+   the four phases deliberately stopped at the PlayMaker block, and the open question of
+   whether those two fields belong under Advanced was never answered.
+
 ### The room component refactor — decided 2026-08-09
 
 `BpRoom` grew field by field and its inspector now reflects that. The changes below are
