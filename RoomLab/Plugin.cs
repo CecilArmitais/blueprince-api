@@ -167,56 +167,26 @@ namespace RoomLab
 
             _ranOnce = true;
 
-            // The exporter-built room is both the acceptance subject and the base the
-            // suite clones from, so without it there is nothing to run.
+            // The exporter-built room is the acceptance subject AND the base the suite
+            // clones from, so neither can run without it.
+            //
+            // THIS SKIPS A SECTION, NOT THE METHOD. It used to `return`, which also
+            // skipped every room below - so removing the example_room bundle silently
+            // left my_room registered, inactive and in no pool, and it never appeared in
+            // a draft. The log said "no rooms to apply (1 loaded, 1 inactive)" and
+            // nothing else; the boost line simply never printed. One room's absence must
+            // not disable another room's activation.
             var exported = RoomApi.FindById("example_room");
             if (exported == null)
             {
-                Log.LogWarning("example_room (exporter-built) is not loaded; " +
-                               "skipping the suite this scene.");
-                return;
+                Log.LogWarning("example_room (exporter-built) is not loaded; skipping the " +
+                               "lifecycle test, the validation suite and its acceptance " +
+                               "checks this scene. Other rooms are unaffected.");
             }
-
-            _base = exported.Definition;
-
-            // LIFECYCLE FIRST, before the boost below activates the room.
-            //
-            // example_room is loaded with activate:false in Load(), so right here it is
-            // in exactly the state the test needs: registered, inactive, in no pool. It
-            // only becomes active when the boost runs a few lines down.
-            //
-            // An earlier version added a whole second room - a clone called
-            // roomlab_probe - on the reasoning that "example_room is activated and
-            // boosted, so it cannot serve". That was a misreading of WHEN, not WHETHER:
-            // the test simply ran after the boost. The clone also carried geometry but
-            // not FSMs, so drafting it produced a doorless twin of example_room that
-            // read as the real room being broken. Ordering was the whole problem.
-            RunLifecycleTest("example_room");
-
+            else
             {
-                // BOOST FOR TESTING, via an override rather than the manifest.
-                // The packaged example ships at weight 1 because that is right for
-                // a real room; at weight 1 in a test it is drowned out - the
-                // probe room alone carries 25 entries per list - and a no-show
-                // would prove nothing. The override is exactly the mechanism for
-                // this: adjust a room without editing what it shipped as.
-                if (_boostExported)
-                {
-                    // AddImmediately, not Add: this applies it in THIS scene and
-                    // lists it for later days. Add alone would defer to tomorrow.
-                    RoomApi.AddImmediately("example_room", new RoomOverride { RoomCount = 25 });
-                    _boostExported = false;
-                    Log.LogInfo("EXPORTER-BUILT room boosted to roomCount 25 for testing " +
-                                "(the bundle itself still ships at 1). Live pool entries: " +
-                                RoomApi.CountLivePoolEntries("example_room"));
-                }
-
-                var d = exported.Definition;
-                Log.LogInfo(
-                    $"EXPORTER-BUILT room: id='{d.Id}' engine='{d.EngineName}' " +
-                    $"rotator='{d.RotatorTarget}' doors={(d.Doors == null ? 0 : d.Doors.Count)} " +
-                    $"room={(d.Room == null ? "none" : d.Room.WallNorth + "/" + d.Room.WallSouth + "/" + d.Room.WallEast + "/" + d.Room.WallWest)} " +
-                    $"IsActive={exported.IsActive} IsLive={exported.IsLive}");
+                _base = exported.Definition;
+                RunExampleRoomChecks(exported);
             }
 
             // --- the Zelda cave -------------------------------------------
@@ -262,24 +232,83 @@ namespace RoomLab
                 var g = mineHandle.Definition;
                 Log.LogInfo(
                     $"GENERATED room: id='{g.Id}' engine='{g.EngineName}' " +
-                    $"rotator='{g.RotatorTarget}' (expect T Rotator) " +
-                    $"doors={(g.Doors == null ? 0 : g.Doors.Count)} (expect 3: S, E, W) " +
+                    // NO "expect ..." annotations here. This room is rebuilt from the
+                    // Create Room wizard whenever the component changes shape, so a
+                    // hardcoded expectation goes stale silently and then reads as a
+                    // failure - it claimed "expect T Rotator" against a corner room.
+                    // The shape is whatever was authored; the exporter derives it.
+                    $"rotator='{g.RotatorTarget}' " +
+                    $"doors={(g.Doors == null ? 0 : g.Doors.Count)} " +
                     $"walls={(g.Room == null ? "none" : g.Room.WallNorth + "/" + g.Room.WallSouth + "/" + g.Room.WallEast + "/" + g.Room.WallWest)} " +
-                    $"(expect Closed/Door/Door/Door) " +
+                    $"cards={g.CardNorth}/{g.CardSouth}/{g.CardEast}/{g.CardWest} " +
+                    $"maps={g.MapNorth}/{g.MapSouth}/{g.MapEast}/{g.MapWest} " +
                     $"livePoolEntries={RoomApi.CountLivePoolEntries("my_room")} " +
                     $"IsActive={mineHandle.IsActive} IsLive={mineHandle.IsLive}");
             }
 
             Log.LogInfo(
                 $"scene '{sceneName}': {RoomApi.Rooms.Count} room(s) registered straight from the bundle.");
+            // Both of these need the base definition, which only exists when
+            // example_room loaded. Guarded rather than assumed - dereferencing it
+            // unguarded is what made the earlier `return` look load-bearing.
+            if (_base == null) return;
+
             Log.LogInfo(
                 $"   id='{_base.Id}' engine='{_base.EngineName}' " +
                 $"doors={(_base.Doors == null ? 0 : _base.Doors.Count)} " +
-                $"icon='{_base.Icon}'");
+                $"cardNorth='{_base.CardNorth}'");
 
             // The suite runs against CLONES of the registered definition, so it
             // never disturbs the live room.
             RunValidationSuite();
+        }
+
+        /// <summary>
+        /// Everything that needs example_room specifically: the lifecycle test and the
+        /// acceptance boost. Split out of OnDraftSystemReady so its absence skips only
+        /// this, rather than every room after it.
+        /// </summary>
+        private void RunExampleRoomChecks(RoomHandle exported)
+        {
+            // LIFECYCLE FIRST, before the boost below activates the room.
+            //
+            // example_room is loaded with activate:false in Load(), so right here it is
+            // in exactly the state the test needs: registered, inactive, in no pool. It
+            // only becomes active when the boost runs a few lines down.
+            //
+            // An earlier version added a whole second room - a clone called
+            // roomlab_probe - on the reasoning that "example_room is activated and
+            // boosted, so it cannot serve". That was a misreading of WHEN, not WHETHER:
+            // the test simply ran after the boost. The clone also carried geometry but
+            // not FSMs, so drafting it produced a doorless twin of example_room that
+            // read as the real room being broken. Ordering was the whole problem.
+            RunLifecycleTest("example_room");
+
+            {
+                // BOOST FOR TESTING, via an override rather than the manifest.
+                // The packaged example ships at weight 1 because that is right for
+                // a real room; at weight 1 in a test it is drowned out - the
+                // probe room alone carries 25 entries per list - and a no-show
+                // would prove nothing. The override is exactly the mechanism for
+                // this: adjust a room without editing what it shipped as.
+                if (_boostExported)
+                {
+                    // AddImmediately, not Add: this applies it in THIS scene and
+                    // lists it for later days. Add alone would defer to tomorrow.
+                    RoomApi.AddImmediately("example_room", new RoomOverride { RoomCount = 25 });
+                    _boostExported = false;
+                    Log.LogInfo("EXPORTER-BUILT room boosted to roomCount 25 for testing " +
+                                "(the bundle itself still ships at 1). Live pool entries: " +
+                                RoomApi.CountLivePoolEntries("example_room"));
+                }
+
+                var d = exported.Definition;
+                Log.LogInfo(
+                    $"EXPORTER-BUILT room: id='{d.Id}' engine='{d.EngineName}' " +
+                    $"rotator='{d.RotatorTarget}' doors={(d.Doors == null ? 0 : d.Doors.Count)} " +
+                    $"room={(d.Room == null ? "none" : d.Room.WallNorth + "/" + d.Room.WallSouth + "/" + d.Room.WallEast + "/" + d.Room.WallWest)} " +
+                    $"IsActive={exported.IsActive} IsLive={exported.IsLive}");
+        }
         }
 
         /// <summary>
@@ -601,7 +630,17 @@ namespace RoomLab
                 // could not show. It showed the moment a clone was asked to become a
                 // real room: `prefab '' is not available`.
                 Shell         = s.Shell,
-                Icon          = s.Icon,
+                // The eight facings, for the same reason the build-time fields above
+                // are here: a clone that quietly drops them would validate and build
+                // differently from the room it claims to copy.
+                CardNorth     = s.CardNorth,
+                CardSouth     = s.CardSouth,
+                CardEast      = s.CardEast,
+                CardWest      = s.CardWest,
+                MapNorth      = s.MapNorth,
+                MapSouth      = s.MapSouth,
+                MapEast       = s.MapEast,
+                MapWest       = s.MapWest,
                 ShellMaterial = s.ShellMaterial,
                 RotatorTarget = s.RotatorTarget,
                 BaseRarity    = s.BaseRarity,
