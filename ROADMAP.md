@@ -83,17 +83,16 @@ and validation.
 
 ### Queued 2026-08-10 — laid out by the author, not yet started
 
-Five items, in the order given. **None of these has been scoped or investigated yet**;
-this is the intent captured at the end of a session, so the notes under each are only
-pointers to where the relevant work already sits — not a plan, and not a statement of
-what the author has in mind.
+Five items, in the order given. Items 1 and 3 are done; the rest have **not been scoped
+or investigated yet**, and the notes under them are only pointers to where the relevant
+work already sits — not a plan, and not a statement of what the author has in mind.
 
-1. **Room pool formatting in the Create Room menu.** The room *component* checklist was
-   just renamed to author-facing places ("Central", "Front drafted from the East/West",
-   …) with a sentence each. `Create Room` still previews pools as the raw internal
-   strings, deliberately — see the comment above `RoomPools.For`'s call site in
-   `CreateRoom.cs` — so the two now disagree in style. `RoomPools.Describe` /
-   `RoomPools.Explain` are the pieces that would feed it.
+1. ~~**Room pool formatting in the Create Room menu.**~~ — ✅ BUILT 2026-08-12
+
+   The preview now lists `RoomPools.Describe` names, one row per pool, each with a
+   tooltip carrying `Explain` plus the real pool string. It matches the component's
+   checklist exactly. The raw strings are no longer selectable text in that block; they
+   remain on the component, in the tooltip, and in the exported manifest.
 
 2. **Concerns with the outer room claims.** The current position, unchanged since it was
    written: all eight stock outer rooms are dead ends; the outer draft has no gem deck
@@ -102,10 +101,21 @@ what the author has in mind.
    entries nothing assigns or reads. That drives `RoomPools.CanBeOuter` (dead end AND
    `gemCost == 0`) and `OuterBlockedReason`. The specific concern was not stated.
 
-3. **Rework the Type Text tooltip.** Rewritten this session to cover what rich text costs
-   — a `<color=>` tag anywhere disables the exporter's colour pass *and* the icon pad,
-   and markup inside a keyword breaks the substring match. It is now the longest tooltip
-   on the component, which is likely the problem.
+3. ~~**Rework the Type Text tooltip.**~~ — ✅ BUILT 2026-08-12
+
+   Rewritten to the author's own copy, 481 characters against ~830. Getting it accurate
+   meant changing the CODE rather than the wording, twice:
+
+   - `Colourise` used to bail on the whole line when it saw a `<color=`, dropping the
+     icon pad with the colours. Pad and colour are now independent passes, and the
+     colour suppression is scoped to the keywords **inside** the author's region rather
+     than the whole line.
+   - Both passes now match on the token's VISIBLE text, so `<b>Blueprint</b>` keeps its
+     colour and `<b>Mechanical</b>` keeps its pad. Previously any tag on a keyword
+     silently defeated the exact-string match.
+
+   One case is knowingly left: a tag *inside* a keyword (`Blue<b>print`) is coloured by
+   us but not matched by the game's `StringContains`. Judged too niche to design around.
 
 4. **Rework how FSMs work.** The `Fsms` / `ArrayLists` arrays on `BpRoom`, their manifest
    sections, and the API side that resolves them. Untouched by the component refactor:
