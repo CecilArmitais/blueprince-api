@@ -51,17 +51,24 @@ namespace BluePrinceAPI
                     for (var j = 0; j < proxies.Count; j++)
                     {
                         var proxy = proxies[j];
-                        var list  = proxy.arrayList;
-                        if (list == null)
+
+                        // Read back the list the room was actually WRITTEN to. Auditing
+                        // the live list of the outer pool would report zero for a room
+                        // that is correctly registered in its prefill - a false alarm
+                        // indistinguishable from the real failure this audit exists for.
+                        var which = PoolAccess.ListName(poolName);
+                        var size  = PoolAccess.Size(proxy, poolName);
+                        if (size < 0)
                         {
-                            sb.Append($"\n    pool '{poolName}' @ {PathOf(proxy.transform)}: arrayList is NULL");
+                            sb.Append($"\n    pool '{poolName}' @ {PathOf(proxy.transform)}: " +
+                                      $"{which} list is NULL");
                             continue;
                         }
 
-                        var hits = CountOccurrences(list, engine);
+                        var hits = PoolAccess.Count(proxy, poolName, engine);
                         totalHits += hits;
                         sb.Append($"\n    pool '{poolName}' @ {PathOf(proxy.transform)}: " +
-                                  $"{list.Count} entries, contains engine x{hits}");
+                                  $"{size} entries in the {which} list, contains engine x{hits}");
                     }
                 }
             }

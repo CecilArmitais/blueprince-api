@@ -507,16 +507,13 @@ namespace BluePrinceAPI
 
             for (var i = 0; i < def.Pools.Count; i++)
             {
-                var pools = SceneRefs.FindPools(def.Pools[i]);
+                var poolName = def.Pools[i];
+                var pools = SceneRefs.FindPools(poolName);
                 for (var j = 0; j < pools.Count; j++)
                 {
-                    var list = pools[j].arrayList;
-                    if (list == null) continue;
-
-                    for (var k = 0; k < weight; k++)
-                        list.Add(engine);
-
-                    added += weight;
+                    // WHICH LIST depends on the pool - see PoolAccess. Everything but the
+                    // outer-room pool writes the live list exactly as before.
+                    added += PoolAccess.Add(pools[j], poolName, engine, weight);
                 }
             }
             return added;
@@ -543,26 +540,10 @@ namespace BluePrinceAPI
 
             for (var i = 0; i < def.Pools.Count; i++)
             {
-                var pools = SceneRefs.FindPools(def.Pools[i]);
+                var poolName = def.Pools[i];
+                var pools = SceneRefs.FindPools(poolName);
                 for (var j = 0; j < pools.Count; j++)
-                {
-                    var list = pools[j].arrayList;
-                    if (list == null) continue;
-
-                    // Backwards: removing shifts every later index down, and a
-                    // forward loop would skip the entry after each hit. With
-                    // poolWeight above 1 the same engine appears several times
-                    // in one list, so that skip is not hypothetical.
-                    for (var k = list.Count - 1; k >= 0; k--)
-                    {
-                        var o = list[k];
-                        if (o == null) continue;
-                        var go = o.TryCast<GameObject>();
-                        if (go == null || go.GetInstanceID() != engine.GetInstanceID()) continue;
-                        list.RemoveAt(k);
-                        removed++;
-                    }
-                }
+                    removed += PoolAccess.Remove(pools[j], poolName, engine);
             }
             return removed;
         }

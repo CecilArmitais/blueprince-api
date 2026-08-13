@@ -493,24 +493,14 @@ namespace BluePrinceAPI
             var def = handle.Effective;
             if (def.Pools == null) return 0;
 
-            var engineId = handle.Engine.GetInstanceID();
             var total = 0;
 
             for (var i = 0; i < def.Pools.Count; i++)
             {
-                var pools = SceneRefs.FindPools(def.Pools[i]);
+                var poolName = def.Pools[i];
+                var pools = SceneRefs.FindPools(poolName);
                 for (var j = 0; j < pools.Count; j++)
-                {
-                    var list = pools[j].arrayList;
-                    if (list == null) continue;
-                    for (var k = 0; k < list.Count; k++)
-                    {
-                        var o = list[k];
-                        if (o == null) continue;
-                        var go = o.TryCast<GameObject>();
-                        if (go != null && go.GetInstanceID() == engineId) total++;
-                    }
-                }
+                    total += PoolAccess.Count(pools[j], poolName, handle.Engine);
             }
             return total;
         }
