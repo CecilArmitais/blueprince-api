@@ -219,6 +219,24 @@ namespace BluePrinceAPI
         /// <summary>
         /// Add a transition. Refuses a target state or event the FSM does not have,
         /// by default - both produce a transition that never fires, silently.
+        ///
+        /// ── ToState IS NOT WHAT THE FSM FOLLOWS ─────────────────────────────
+        ///
+        /// `FsmTransition` holds the target twice: `ToState` (+0x18, a name) and
+        /// `ToFsmState` (+0x28, a resolved FsmState). Read off the decompiled binary,
+        /// `Fsm.DoTransition` uses ONLY the reference and gives up when it is null:
+        ///
+        ///     lVar3 = *(transition + 0x28);   // ToFsmState
+        ///     if (lVar3 == 0) return 0;       // no fallback to the name. It just stops.
+        ///
+        /// A freshly constructed FsmTransition has that reference null, and `set_ToState`
+        /// is a plain field store with no side effect - so setting only the name builds a
+        /// transition that is visible everywhere, exports correctly, and CAN NEVER FIRE.
+        /// `Fsm.InitData` would fill it in, but nothing here re-inits the FSM.
+        ///
+        /// This method used to do exactly that, and reported success by the array growing
+        /// by one - a count that is just as true for a dead transition as a live one.
+        /// Both halves are now set, and the verification reads the REFERENCE back.
         /// </summary>
         public static FsmEditResult AddTransition(Fsm fsm, FsmState state, string eventName,
                                                   string toState,
@@ -239,8 +257,14 @@ namespace BluePrinceAPI
             if (!FsmIntegrity.Allow(problems, policy, $"adding transition on '{eventName}'", out var summary))
                 return FsmEditResult.Fail(what, summary);
 
+            // Resolve the target up front. Under a permissive policy HasState may have
+            // failed above, in which case this is null and the transition would be dead -
+            // so that is reported rather than quietly appended.
+            var target = fsm.GetState(toState);
+
             var t = new FsmTransition();
             t.ToState = toState;
+            if (target != null) t.ToFsmState = target;
             var ev = fsm.FindEvent(eventName) ?? FsmEvent.GetFsmEvent(eventName);
             if (ev != null) t.FsmEvent = ev;
 
@@ -248,6 +272,20 @@ namespace BluePrinceAPI
             var grown = FsmArrays.Append(state.Transitions, t);
             if (grown == null) return FsmEditResult.Fail(what, "append produced no array");
             state.Transitions = grown;
+
+            // Verify the REFERENCE off the live array. A length check passes for a
+            // transition that can never fire, which is the bug this replaced.
+            var live = state.Transitions;
+            var added = (live != null && live.Length > 0) ? live[live.Length - 1] : null;
+            if (added == null)
+                return FsmEditResult.Fail(what, "appended but the live array has no last element");
+
+            var addedRef = added.ToFsmState;
+            var addedRefName = addedRef == null ? null : addedRef.Name;
+            if (!string.Equals(addedRefName, toState, System.StringComparison.Ordinal))
+                return FsmEditResult.Fail(what,
+                    $"appended with ToState '{added.ToState}' but ToFsmState is " +
+                    $"'{addedRefName ?? "<null>"}' - Fsm.DoTransition would not follow it");
 
             return FsmEditResult.Done(what, before.ToString(), state.Transitions.Length.ToString());
         }
@@ -262,6 +300,117 @@ namespace BluePrinceAPI
             if (shrunk == null) return FsmEditResult.Fail(what, $"index {index} out of range 0..{before - 1}");
             state.Transitions = shrunk;
             return FsmEditResult.Done(what, before.ToString(), state.Transitions.Length.ToString());
+        }
+
+        /// <summary>
+        /// Point an EXISTING transition at a different state, found by its event name.
+        ///
+        /// NOT remove-then-add. Two transitions on one event leaves which one wins
+        /// undefined, and remove/add reorders the array - PlayMaker evaluates
+        /// transitions in order, so reordering is a behaviour change even when the set
+        /// is identical. This rewrites one field and touches nothing else.
+        ///
+        /// ── A TRANSITION IS STORED TWICE, AND THE STRING IS THE DECORATIVE HALF ──
+        ///
+        /// `FsmTransition` carries `ToState` (a name) AND `ToFsmState` (a resolved
+        /// FsmState reference that `Fsm.InitData` fills in at init). Runtime follows the
+        /// REFERENCE. Writing only the string therefore does nothing at all, and reads
+        /// back perfectly - measured, after shipping exactly that bug:
+        ///
+        ///     ToState    = Cavern Room     <- what we wrote, and what we read back
+        ///     ToFsmState = FsmState 'Tomb' <- what the FSM actually used
+        ///
+        /// So both are written here, and the VERIFICATION below checks the reference
+        /// rather than the string. Re-reading the field you just wrote is not a check.
+        ///
+        /// This is the same shape as the actions/actionData duality FsmCommit exists for -
+        /// a live copy and a second copy that wins - just on a different collection.
+        ///
+        /// NO COMMIT, though. FsmCommit persists actions into the serialized actionData
+        /// blob; transitions have no blob, so once both halves agree there is nothing
+        /// further to persist.
+        ///
+        /// (An earlier version of this comment excused AddTransition from the same
+        /// treatment on the grounds that "init fills the reference in". That was invented,
+        /// not measured, and it was wrong - AddTransition had the identical bug and now
+        /// sets both halves too.)
+        ///
+        /// The transition keeps its own FsmEvent: only the target changes.
+        /// </summary>
+        public static FsmEditResult ChangeTransition(Fsm fsm, FsmState state, string eventName,
+                                                     string toState,
+                                                     FsmIntegrityPolicy policy = FsmIntegrityPolicy.Refuse)
+        {
+            const string what = "ChangeTransition";
+            if (fsm == null || state == null) return FsmEditResult.Fail(what, "fsm or state is null");
+            if (string.IsNullOrEmpty(eventName)) return FsmEditResult.Fail(what, "eventName is empty");
+            if (string.IsNullOrEmpty(toState)) return FsmEditResult.Fail(what, "toState is empty");
+
+            var transitions = state.Transitions;
+            if (transitions == null || transitions.Length == 0)
+                return FsmEditResult.Fail(what, $"state '{state.Name ?? "<unnamed>"}' has no transitions");
+
+            var index   = -1;
+            var matches = 0;
+            for (var i = 0; i < transitions.Length; i++)
+            {
+                var t = transitions[i];
+                if (t == null) continue;
+                if (!string.Equals(t.EventName, eventName, System.StringComparison.Ordinal)) continue;
+                matches++;
+                if (index < 0) index = i;
+            }
+
+            if (index < 0)
+                return FsmEditResult.Fail(what,
+                    $"state '{state.Name ?? "<unnamed>"}' has no transition on event '{eventName}'");
+
+            var problems = new System.Collections.Generic.List<FsmReference>();
+            if (!fsm.HasState(toState))
+                problems.Add(new FsmReference("transition", state.Name ?? "<unnamed>",
+                    $"target state '{toState}' does not exist"));
+            // Ambiguity is worth surfacing rather than silently taking the first: only
+            // one of the duplicates would be retargeted, and which one fires is the
+            // very thing that is undefined.
+            if (matches > 1)
+                problems.Add(new FsmReference("transition", state.Name ?? "<unnamed>",
+                    $"{matches} transitions share event '{eventName}'; only the first would change"));
+            if (!FsmIntegrity.Allow(problems, policy, $"changing transition on '{eventName}'", out var summary))
+                return FsmEditResult.Fail(what, summary);
+
+            // Resolve the target BEFORE writing. Without this the reference half stays
+            // pointing at the old state and the edit is inert.
+            var target = fsm.GetState(toState);
+            if (target == null)
+                return FsmEditResult.Fail(what,
+                    $"'{toState}' passed the HasState check but GetState returned null");
+
+            var before = transitions[index].ToState;
+            transitions[index].ToState    = toState;
+            transitions[index].ToFsmState = target;
+
+            // VERIFY THE REFERENCE, not the string. Re-reading ToState would pass even
+            // when nothing changed for the FSM, which is how this shipped broken once.
+            // Read off the LIVE array rather than the local, so a copy-on-read property
+            // is caught here rather than silently doing nothing.
+            var live = state.Transitions;
+            var t2   = (live != null && index < live.Length) ? live[index] : null;
+            if (t2 == null)
+                return FsmEditResult.Fail(what, "transition vanished from the live array");
+
+            var afterName = t2.ToState;
+            var afterRef  = t2.ToFsmState;
+            var afterRefName = afterRef == null ? null : afterRef.Name;
+
+            if (!string.Equals(afterName, toState, System.StringComparison.Ordinal))
+                return FsmEditResult.Fail(what,
+                    $"wrote '{toState}' but ToState reads back as '{afterName ?? "<null>"}'");
+            if (!string.Equals(afterRefName, toState, System.StringComparison.Ordinal))
+                return FsmEditResult.Fail(what,
+                    $"ToState is '{afterName}' but the resolved ToFsmState is " +
+                    $"'{afterRefName ?? "<null>"}' - the FSM would still go there");
+
+            return FsmEditResult.Done(what, before ?? "<null>", afterRefName);
         }
 
         // ── EVENTS ───────────────────────────────────────────────────────────
