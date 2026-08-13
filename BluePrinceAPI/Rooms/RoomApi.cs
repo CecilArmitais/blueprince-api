@@ -646,6 +646,16 @@ namespace BluePrinceAPI
                 }
             }
 
+            // GAME-WIDE, not per room, so it sits here rather than inside Apply: the
+            // outer door has one fallback edge and it is retargeted once regardless of
+            // how many outer rooms are registered. Same lifetime as pool membership -
+            // the outer area is rebuilt daily and takes its FSM with it.
+            //
+            // BEFORE the handler, and unconditional. Consumers routinely register their
+            // rooms FROM the DraftSystemReady handler below, so anything here that asks
+            // "does a room want the outer pool yet" gets the answer no.
+            PoolAccess.PatchSpawnFallback();
+
             // Consumers last, so a room registered from a handler is applied on
             // the spot by Add() rather than waiting a whole scene load.
             var handler = DraftSystemReady;
