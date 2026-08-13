@@ -94,12 +94,22 @@ work already sits — not a plan, and not a statement of what the author has in 
    checklist exactly. The raw strings are no longer selectable text in that block; they
    remain on the component, in the tooltip, and in the exported manifest.
 
-2. **Concerns with the outer room claims.** The current position, unchanged since it was
-   written: all eight stock outer rooms are dead ends; the outer draft has no gem deck
-   because the Rustic Door points `MASTER PICKER - OVERRIDE`'s `Array 1 G` and
-   `Array 2 G` at the same free `STANDALONE ARRAY`, while `STANDALONE G` holds four null
-   entries nothing assigns or reads. That drives `RoomPools.CanBeOuter` (dead end AND
-   `gemCost == 0`) and `OuterBlockedReason`. The specific concern was not stated.
+2. ~~**Concerns with the outer room claims.**~~ — ✅ INVESTIGATED 2026-08-13
+
+   The concern was justified and the old position was wrong twice over. "The outer draft
+   has no gem deck, so a priced outer room is unsatisfiable" inferred a cost capability
+   from deck wiring, and it was about the wrong object entirely — those four `MASTER
+   PICKER` slots are not what the outer draft reads.
+
+   What it actually reads is `OuterDraftManager.InitialRoomList`, the **`OUTER ROOMS`**
+   proxy, and it reads it *after* `InitializeOutput` calls `Awake()` on it, which rebuilds
+   the list from `preFillGameObjectList`. So our registration was wrong on both axes —
+   wrong proxy, and the live list rather than the prefill — and a custom outer room had
+   never been a candidate. Fixed; a priced room now drafts and is charged.
+
+   Two things came out of it that are their own entries: the door's spawn fallback sending
+   unrecognised rooms to the Tomb (fixed, `PoolAccess.PatchSpawnFallback`), and slot 1
+   having no gem-payment path (**still open** — see *Gem support for outer rooms*).
 
 3. ~~**Rework the Type Text tooltip.**~~ — ✅ BUILT 2026-08-12
 
@@ -717,6 +727,48 @@ described in a sentence an author can act on.
 
 Until then: `Generic` for every custom room, and no UI.
 
+### Gem support for outer rooms — BLOCKED on draft slot 1
+
+Outer rooms are gated to `gemCost == 0` by `RoomPools.CanBeOuter`. **The cost mechanism
+itself works** — a priced custom outer room was drafted and charged correctly in slots 2
+and 3. What does not work is **slot 1**, and a pool member can land in any slot.
+
+Slot 1 is under-implemented in three independent places, all measured:
+
+```
+DRAFT PLAN 1 :: FSM     7 states, no gem handling anywhere
+DRAFT PLAN 2 :: FSM    42 states, including a '2 Gem Pay' state
+Gem Dare Check         reads 'Plan 2 Gems Total' and 'Plan 3 Gems Total'
+                       — there is no 'Plan 1 Gems Total'
+MASTER PICKER          has GEM ODDS - 2ND SLOT and GEM ODDS - 3RD SLOT,
+                       no first-slot equivalent
+```
+
+A priced room offered in slot 1 **crashes the game**. Reproduced in play.
+
+**The game never trips this**, which is why it ships this way: its own route for putting a
+non-stock room into the outer draft is the Monk blessing, and that is gated on `$SLOT > 2`
+in `MASTER PICKER`'s `SLOT 2` state — reachable only at slot 3. `Outerroom Slot 1` and
+`Outerroom Slot 3` likewise hardcode `ROOT CELLAR` and `HOVEL`, both stock and both free.
+
+Three routes out, none investigated:
+
+1. **Pin the room away from slot 1.** `OuterDraftManager` exposes `MoveRoomTop`,
+   `MoveRoomsTop`, `SetFirstDraft`, `IgnoreFirstDraft` — ordering knobs. If ordering maps
+   onto slot assignment, this needs no FSM surgery at all and is by far the cheapest fix.
+   Worth checking first.
+2. **Give slot 1 a payment path**, by adding to `DRAFT PLAN 1`'s FSM what plan 2 has. The
+   largest option, and it means owning a chunk of the game's UI behaviour.
+3. **Refuse at draft time rather than author time** — let a priced outer room exist but
+   suppress it when it would land in slot 1. Needs a hook we do not have.
+
+Related and separate: **`Standalone 1` never sends `Open Sesame`**, so picking the first
+card never enters the door's dispatch chain at all. That is a second slot-1 gap, unrelated
+to cost, and it would also need addressing before slot 1 is usable for custom rooms.
+
+Until one of these lands, the gate stays and the tooltip says plainly that it is a crash
+rather than a missing feature.
+
 ### Wall configuration should be four dropdowns — DEFERRED, replaces a removed toggle
 
 `BpRoom.DeriveWallsFromDoors` is being REMOVED rather than kept, because unchecking it is
@@ -1285,6 +1337,35 @@ Note the FSM instance data is **per-instance, not shared with the template** - v
 by writing a sentinel into one door's tween and confirming two stock doors on the same
 template were unaffected, then restoring. So per-door tuning is safe and does not
 retune the game's own doors.
+
+### Additional Room Directory pages for custom rooms — NOT RESEARCHED
+
+Custom rooms currently appear in the Room Directory through the fields already wired up —
+`Headline`, `Description` and the type line — which is enough for an entry but says
+nothing about where that entry goes. The directory is a paged book, and a mod that adds
+more rooms than the shipped layout expects has nowhere to put them.
+
+**Nothing here has been investigated.** What follows is only where a first look would
+start, not a plan:
+
+- **The pages themselves.** Whether they are authored objects, generated at runtime from
+  the database, or a fixed set with fixed slots. That single answer decides whether this
+  is "add a page" or "the layout cannot grow".
+- **How an entry is bound to a slot.** `RoomTemplate` carries `Headline`, `Description`
+  and the type string, and `__SYSTEM/The Room Engines`' `Directory` proxy holds the
+  engines in index order. That index is already load-bearing in one measured place: the
+  rarity-shift path derives a `ROOM ID` from it via `ArrayListContains` and hands it to
+  the stats logger (see `drafting-pipeline.md`, "Rarity shifts"). Whether the directory
+  paginates off that same ordering is unknown, and worth checking early - if it does,
+  inserting rooms shifts indices that something else reads.
+- **What happens today when the rooms outrun the pages.** Silent truncation, an overflowing
+  page, or a wrapped entry - all three look different in game and none has been observed.
+  Worth reproducing before designing anything, since it sets the bar.
+
+Related work already done, for orientation: headline colouring is surveyed and automated
+(see `RoomTypeLine.AutoHeadline`), and the type line's directory-width limit is measured -
+at 41 visible characters the directory wraps and overlaps the cost and rarity fields, which
+is the one directory-layout failure we have actually seen.
 
 ### Upgrade disk support — several engines, one prefab
 
