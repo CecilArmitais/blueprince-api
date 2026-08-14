@@ -167,50 +167,15 @@ namespace BluePrinceAPI
                 }
 
                 var typeName = Text(root, "preFillType") ?? "GameObject";
-                if (typeName != "GameObject")
+                PlayMakerArrayListProxy.VariableEnum kind;
+                if (!System.Enum.TryParse(typeName, false, out kind))
                 {
                     Plugin.Logger?.LogError(
-                        $"room '{def.Id}': '{spec.Document}' asks for preFillType '{typeName}'. " +
-                        "Only GameObject is implemented - it is the only kind measured in this " +
-                        "game's room rigs. Refusing rather than building an empty list that would " +
-                        "look installed and behave as if the room offered nothing.");
+                        $"room '{def.Id}': '{spec.Document}' asks for preFillType '{typeName}', " +
+                        "which is not one of ArrayMaker's fifteen. Note that `Object` and `Key` " +
+                        "have prefill FIELDS but no enum member, so they cannot be selected at " +
+                        "all - measured on this build.");
                     return false;
-                }
-
-                var contents = new Il2CppSystem.Collections.Generic.List<GameObject>();
-                if (root.TryGetProperty("items", out var itemsEl)
-                    && itemsEl.ValueKind == JsonValueKind.Array)
-                {
-                    var n = 0;
-                    foreach (var item in itemsEl.EnumerateArray())
-                    {
-                        var encoded = Text(item, "ref");
-                        if (string.IsNullOrEmpty(encoded))
-                        {
-                            Plugin.Logger?.LogError(
-                                $"room '{def.Id}': '{spec.Document}' items[{n}] has no 'ref'.");
-                            return false;
-                        }
-
-                        if (!FsmRef.TryResolve(encoded, host.transform, out var resolved, out var problem))
-                        {
-                            Plugin.Logger?.LogError(
-                                $"room '{def.Id}': '{spec.Document}' items[{n}] '{encoded}' - {problem}");
-                            return false;
-                        }
-
-                        var go = resolved == null ? null : resolved.TryCast<GameObject>();
-                        if (go == null)
-                        {
-                            Plugin.Logger?.LogError(
-                                $"room '{def.Id}': '{spec.Document}' items[{n}] '{encoded}' resolved " +
-                                "to something that is not a GameObject.");
-                            return false;
-                        }
-
-                        contents.Add(go);
-                        n++;
-                    }
                 }
 
                 // Replace rather than stack: re-running a build should not double a
@@ -222,15 +187,342 @@ namespace BluePrinceAPI
 
                 var proxy = host.AddComponent<PlayMakerArrayListProxy>();
                 proxy.referenceName = referenceName;
-                proxy.preFillType = PlayMakerArrayListProxy.VariableEnum.GameObject;
-                proxy.preFillCount = contents.Count;
-                proxy.preFillGameObjectList = contents;
+                proxy.preFillType = kind;
+
+                var count = 0;
+                if (!Fill(proxy, kind, root, host, def, spec.Document, out count)) return false;
+                proxy.preFillCount = count;
 
                 Plugin.Logger?.LogInfo(
-                    $"room '{def.Id}': proxy '{referenceName}' on '{PathOf(prefab, host)}' " +
-                    $"with {contents.Count} entr(ies).");
+                    $"room '{def.Id}': proxy '{referenceName}' ({kind}) on " +
+                    $"'{PathOf(prefab, host)}' with {count} entr(ies).");
                 return true;
             }
+        }
+
+        // ── proxy contents ───────────────────────────────────────────────────
+
+        /// <summary>
+        /// Build the typed prefill list a proxy's `preFillType` selects, and assign it.
+        ///
+        /// ── THE ONE DISTINCTION THAT MATTERS ─────────────────────────────────────
+        ///
+        /// Fifteen types split into two kinds, and they are authored differently:
+        ///
+        ///   REFERENCES  GameObject · Material · Texture · AudioClip · Sprite
+        ///               The entry NAMES something that exists only once the game runs,
+        ///               so it is an `FsmRef` encoding - `pool:Pickup/KEY A` - resolved
+        ///               here. A Unity project cannot hold these at all, which is why
+        ///               proxies never shipped as components in the first place.
+        ///
+        ///   LITERALS    Int · Float · String · Bool · Vector3 · Vector2 · Rect ·
+        ///               Quaternion · Color · Byte
+        ///               The entry IS the value. Nothing to resolve, nothing to fail.
+        ///
+        /// So an item is `{"ref": "..."}` or `{"value": ...}`, and which one is decided
+        /// by the list's type rather than by inspecting the item.
+        ///
+        /// Composite literals are ARRAYS in source order - Vector2 [x,y], Vector3 [x,y,z],
+        /// Quaternion [x,y,z,w], Rect [x,y,width,height], Color [r,g,b,a] - because a
+        /// four-number array cannot be silently misread the way {"x":..,"y":..} can when a
+        /// key is missing.
+        ///
+        /// ── COVERAGE, STATED RATHER THAN CLAIMED ─────────────────────────────────
+        ///
+        /// Six of the fifteen have a non-empty subject in this game and are therefore the
+        /// only ones exercised by real content: GameObject (344), String (165), Bool (17),
+        /// Int (15), Vector3 (3), Texture (3). The other nine - Float, Vector2, Rect,
+        /// Quaternion, Color, Byte, Material, AudioClip, Sprite - are implemented but
+        /// UNTESTED against anything the game ships. They are one-liners, which is why they
+        /// are here at all; that is not the same as knowing they work.
+        ///
+        /// An EMPTY list is legal and common - 199 of 746 proxies carry no prefill at all
+        /// and are filled entirely at runtime.
+        /// </summary>
+        private static bool Fill(PlayMakerArrayListProxy proxy,
+                                 PlayMakerArrayListProxy.VariableEnum kind,
+                                 JsonElement root, GameObject host,
+                                 RoomDefinition def, string document, out int count)
+        {
+            count = 0;
+
+            var items = new List<JsonElement>();
+            if (root.TryGetProperty("items", out var itemsEl)
+                && itemsEl.ValueKind == JsonValueKind.Array)
+                foreach (var item in itemsEl.EnumerateArray()) items.Add(item);
+
+            var where = $"room '{def.Id}': '{document}'";
+
+            switch (kind)
+            {
+                // ── references ───────────────────────────────────────────────
+                case PlayMakerArrayListProxy.VariableEnum.GameObject:
+                {
+                    var list = new Il2CppSystem.Collections.Generic.List<GameObject>();
+                    for (var i = 0; i < items.Count; i++)
+                    {
+                        if (!Reference(items[i], i, host, where, out var o)) return false;
+                        list.Add(o == null ? null : o.TryCast<GameObject>());
+                    }
+                    proxy.preFillGameObjectList = list;
+                    break;
+                }
+                case PlayMakerArrayListProxy.VariableEnum.Material:
+                {
+                    var list = new Il2CppSystem.Collections.Generic.List<Material>();
+                    for (var i = 0; i < items.Count; i++)
+                    {
+                        if (!Reference(items[i], i, host, where, out var o)) return false;
+                        list.Add(o == null ? null : o.TryCast<Material>());
+                    }
+                    proxy.preFillMaterialList = list;
+                    break;
+                }
+                // Texture2D, NOT Texture - the field is typed to the concrete class even
+                // though the enum member is called Texture. A `uobj:UnityEngine.Texture2D:x`
+                // ref is therefore the only form that can land here.
+                case PlayMakerArrayListProxy.VariableEnum.Texture:
+                {
+                    var list = new Il2CppSystem.Collections.Generic.List<Texture2D>();
+                    for (var i = 0; i < items.Count; i++)
+                    {
+                        if (!Reference(items[i], i, host, where, out var o)) return false;
+                        list.Add(o == null ? null : o.TryCast<Texture2D>());
+                    }
+                    proxy.preFillTextureList = list;
+                    break;
+                }
+                case PlayMakerArrayListProxy.VariableEnum.AudioClip:
+                {
+                    var list = new Il2CppSystem.Collections.Generic.List<AudioClip>();
+                    for (var i = 0; i < items.Count; i++)
+                    {
+                        if (!Reference(items[i], i, host, where, out var o)) return false;
+                        list.Add(o == null ? null : o.TryCast<AudioClip>());
+                    }
+                    proxy.preFillAudioClipList = list;
+                    break;
+                }
+                case PlayMakerArrayListProxy.VariableEnum.Sprite:
+                {
+                    var list = new Il2CppSystem.Collections.Generic.List<Sprite>();
+                    for (var i = 0; i < items.Count; i++)
+                    {
+                        if (!Reference(items[i], i, host, where, out var o)) return false;
+                        list.Add(o == null ? null : o.TryCast<Sprite>());
+                    }
+                    proxy.preFillSpriteList = list;
+                    break;
+                }
+
+                // ── literals ─────────────────────────────────────────────────
+                case PlayMakerArrayListProxy.VariableEnum.String:
+                {
+                    var list = new Il2CppSystem.Collections.Generic.List<string>();
+                    for (var i = 0; i < items.Count; i++)
+                    {
+                        if (!Value(items[i], i, where, out var v)) return false;
+                        list.Add(v.ValueKind == JsonValueKind.Null ? null : v.GetString());
+                    }
+                    proxy.preFillStringList = list;
+                    break;
+                }
+                case PlayMakerArrayListProxy.VariableEnum.Int:
+                {
+                    var list = new Il2CppSystem.Collections.Generic.List<int>();
+                    for (var i = 0; i < items.Count; i++)
+                    {
+                        if (!Number(items[i], i, where, 1, out var n)) return false;
+                        list.Add((int)n[0]);
+                    }
+                    proxy.preFillIntList = list;
+                    break;
+                }
+                case PlayMakerArrayListProxy.VariableEnum.Byte:
+                {
+                    var list = new Il2CppSystem.Collections.Generic.List<byte>();
+                    for (var i = 0; i < items.Count; i++)
+                    {
+                        if (!Number(items[i], i, where, 1, out var n)) return false;
+                        list.Add((byte)n[0]);
+                    }
+                    proxy.preFillByteList = list;
+                    break;
+                }
+                case PlayMakerArrayListProxy.VariableEnum.Float:
+                {
+                    var list = new Il2CppSystem.Collections.Generic.List<float>();
+                    for (var i = 0; i < items.Count; i++)
+                    {
+                        if (!Number(items[i], i, where, 1, out var n)) return false;
+                        list.Add(n[0]);
+                    }
+                    proxy.preFillFloatList = list;
+                    break;
+                }
+                case PlayMakerArrayListProxy.VariableEnum.Bool:
+                {
+                    var list = new Il2CppSystem.Collections.Generic.List<bool>();
+                    for (var i = 0; i < items.Count; i++)
+                    {
+                        if (!Value(items[i], i, where, out var v)) return false;
+                        if (v.ValueKind != JsonValueKind.True && v.ValueKind != JsonValueKind.False)
+                        {
+                            Plugin.Logger?.LogError($"{where} items[{i}] must be true or false.");
+                            return false;
+                        }
+                        list.Add(v.GetBoolean());
+                    }
+                    proxy.preFillBoolList = list;
+                    break;
+                }
+                case PlayMakerArrayListProxy.VariableEnum.Vector2:
+                {
+                    var list = new Il2CppSystem.Collections.Generic.List<Vector2>();
+                    for (var i = 0; i < items.Count; i++)
+                    {
+                        if (!Number(items[i], i, where, 2, out var n)) return false;
+                        list.Add(new Vector2(n[0], n[1]));
+                    }
+                    proxy.preFillVector2List = list;
+                    break;
+                }
+                case PlayMakerArrayListProxy.VariableEnum.Vector3:
+                {
+                    var list = new Il2CppSystem.Collections.Generic.List<Vector3>();
+                    for (var i = 0; i < items.Count; i++)
+                    {
+                        if (!Number(items[i], i, where, 3, out var n)) return false;
+                        list.Add(new Vector3(n[0], n[1], n[2]));
+                    }
+                    proxy.preFillVector3List = list;
+                    break;
+                }
+                case PlayMakerArrayListProxy.VariableEnum.Quaternion:
+                {
+                    var list = new Il2CppSystem.Collections.Generic.List<Quaternion>();
+                    for (var i = 0; i < items.Count; i++)
+                    {
+                        if (!Number(items[i], i, where, 4, out var n)) return false;
+                        list.Add(new Quaternion(n[0], n[1], n[2], n[3]));
+                    }
+                    proxy.preFillQuaternionList = list;
+                    break;
+                }
+                case PlayMakerArrayListProxy.VariableEnum.Rect:
+                {
+                    var list = new Il2CppSystem.Collections.Generic.List<Rect>();
+                    for (var i = 0; i < items.Count; i++)
+                    {
+                        if (!Number(items[i], i, where, 4, out var n)) return false;
+                        list.Add(new Rect(n[0], n[1], n[2], n[3]));
+                    }
+                    proxy.preFillRectList = list;
+                    break;
+                }
+                case PlayMakerArrayListProxy.VariableEnum.Color:
+                {
+                    var list = new Il2CppSystem.Collections.Generic.List<Color>();
+                    for (var i = 0; i < items.Count; i++)
+                    {
+                        if (!Number(items[i], i, where, 4, out var n)) return false;
+                        list.Add(new Color(n[0], n[1], n[2], n[3]));
+                    }
+                    proxy.preFillColorList = list;
+                    break;
+                }
+
+                default:
+                    Plugin.Logger?.LogError(
+                        $"{where} preFillType '{kind}' is not implemented. This is a gap in " +
+                        "the loader rather than a bad document.");
+                    return false;
+            }
+
+            count = items.Count;
+            return true;
+        }
+
+        /// <summary>One `{"ref": "..."}` entry, resolved. Never silently null.</summary>
+        private static bool Reference(JsonElement item, int i, GameObject host, string where,
+                                      out Object resolved)
+        {
+            resolved = null;
+
+            var encoded = Text(item, "ref");
+            if (string.IsNullOrEmpty(encoded))
+            {
+                Plugin.Logger?.LogError(
+                    $"{where} items[{i}] has no 'ref'. This list holds references, so every " +
+                    "entry must name what it points at.");
+                return false;
+            }
+
+            if (!FsmRef.TryResolve(encoded, host.transform, out resolved, out var problem))
+            {
+                Plugin.Logger?.LogError($"{where} items[{i}] '{encoded}' - {problem}");
+                return false;
+            }
+            return true;
+        }
+
+        /// <summary>One `{"value": ...}` entry, unwrapped.</summary>
+        private static bool Value(JsonElement item, int i, string where, out JsonElement value)
+        {
+            if (item.ValueKind == JsonValueKind.Object && item.TryGetProperty("value", out value))
+                return true;
+
+            // A bare literal is accepted too - ["a","b"] reads better than
+            // [{"value":"a"},{"value":"b"}] and cannot be ambiguous, since a list of
+            // literals never carries refs.
+            if (item.ValueKind != JsonValueKind.Object) { value = item; return true; }
+
+            value = default;
+            Plugin.Logger?.LogError(
+                $"{where} items[{i}] has no 'value'. This list holds literals, not references.");
+            return false;
+        }
+
+        /// <summary>
+        /// <paramref name="arity"/> numbers out of one entry: a bare number when arity is 1,
+        /// an array otherwise. The count is checked because a short array would otherwise
+        /// read as zeros and place something at the origin with no complaint.
+        /// </summary>
+        private static bool Number(JsonElement item, int i, string where, int arity, out float[] n)
+        {
+            n = new float[arity];
+
+            if (!Value(item, i, where, out var v)) return false;
+
+            if (arity == 1)
+            {
+                if (v.ValueKind != JsonValueKind.Number)
+                {
+                    Plugin.Logger?.LogError($"{where} items[{i}] must be a number.");
+                    return false;
+                }
+                n[0] = (float)v.GetDouble();
+                return true;
+            }
+
+            if (v.ValueKind != JsonValueKind.Array || v.GetArrayLength() != arity)
+            {
+                Plugin.Logger?.LogError(
+                    $"{where} items[{i}] must be an array of {arity} numbers, in order.");
+                return false;
+            }
+
+            var k = 0;
+            foreach (var e in v.EnumerateArray())
+            {
+                if (e.ValueKind != JsonValueKind.Number)
+                {
+                    Plugin.Logger?.LogError($"{where} items[{i}][{k}] must be a number.");
+                    return false;
+                }
+                n[k++] = (float)e.GetDouble();
+            }
+            return true;
         }
 
         // ── target resolution ────────────────────────────────────────────────

@@ -16,22 +16,33 @@ namespace BluePrinceAPI
     ///   ~30% are the owner or a descendant of it.
     ///   ~27% are scene objects elsewhere.
     ///
-    /// So scene.IsValid() is STEP ZERO - a discriminator choosing which family of
-    /// identity applies - and asset identity is co-equal with paths rather than a
-    /// fallback behind them. Targeting a prefab is a normal, expected thing for this
-    /// game's item pipeline to do, so it is never warned about; the only thing worth
-    /// reporting is a reference we cannot encode at all.
+    /// Targeting a prefab is a normal, expected thing for this game's item pipeline to
+    /// do, so it is never warned about; the only thing worth reporting is a reference we
+    /// cannot encode at all.
     ///
-    /// Paths are safe where they apply: 377 scene roots with 377 distinct names, and
-    /// zero same-named siblings on any measured target path. Unity permits duplicate
-    /// sibling names; this game does not use them.
+    /// ── SCENE AND ASSET PATHS ARE ONE SCHEME ──────────────────────────────
+    ///
+    /// There used to be a separate `abs:` for scene objects. It was removed 2026-08-13
+    /// and the format BROKE rather than aliasing - documents carrying it must be
+    /// re-exported.
+    ///
+    /// Both encoded the same AbsolutePath and differed only in which population the
+    /// reader searched, and that split disambiguated NOTHING: 375 root-level transforms,
+    /// 375 distinct names, zero collisions. What it did carry was a policy gap - the
+    /// scene reader took the first match while the asset reader refused on more than one.
+    ///
+    /// > **Do not restore the claim that this game has no duplicate sibling names.** An
+    /// > earlier version of this comment said exactly that. Measured: 1428 parents have
+    /// > same-named children, 5108 objects are involved, and it is real content rather
+    /// > than tooling - TERRAIN/EAST SECTOR/_CAMPSITE/.../TREE B MASTER (61) names two
+    /// > objects. Paths are safe at the ROOT, not everywhere, which is why refusal is
+    /// > the policy rather than an edge case.
     ///
     /// ── FORMAT ────────────────────────────────────────────────────────────
     ///
     ///   owner                     the FSM's own GameObject
-    ///   abs:Root/A/B              full scene path
     ///   pool:Pickup/KEY A         a prefab registered with a PathologicalGames pool
-    ///   asset:Room/Path/DeadEnd1  a non-scene object, by FULL PATH, no pool entry
+    ///   asset:Root/A/B            any object with a transform, by FULL PATH
     ///   uobj:&lt;Type&gt;:&lt;name&gt;        an asset with NO transform, by type and name
     ///   unresolved:&lt;reason&gt;       encodable identity not found - never silent
     ///
@@ -96,7 +107,22 @@ namespace BluePrinceAPI
             if (owner != null && transform.GetInstanceID() == owner.GetInstanceID())
                 return "owner";
 
-            return "abs:" + AbsolutePath(transform);
+            // `asset:` FOR SCENE OBJECTS TOO. There used to be a separate `abs:` for
+            // these, and the split bought nothing: both encoded the same AbsolutePath,
+            // and the only difference was which population the reader searched.
+            //
+            // Measured before removing it - 375 root-level transforms, 375 distinct
+            // names, ZERO collisions - so nothing was being disambiguated by keeping
+            // the two populations apart. What the split did buy was a POLICY GAP:
+            // `abs:` took the first match and `asset:` refused on more than one, in a
+            // codebase whose stated rule is refuse-never-first-wins. A live path with
+            // two objects under it (TERRAIN/.../TREE B MASTER (61)) resolved silently
+            // to one of them.
+            //
+            // So one scheme, one finder, one policy. The name that survived is the one
+            // that says what it finds rather than how: `asset:` a path, `uobj:` an
+            // object with no transform, `pool:` a pool entry.
+            return "asset:" + AbsolutePath(transform);
         }
 
         /// <summary>
@@ -258,13 +284,6 @@ namespace BluePrinceAPI
 
             switch (scheme)
             {
-                case "abs":
-                {
-                    var found = FindByAbsolutePath(id);
-                    if (found == null) { problem = $"no scene object at '{id}'"; return false; }
-                    result = found.gameObject;
-                    return true;
-                }
 
                 case "pool":
                 {
@@ -364,10 +383,10 @@ namespace BluePrinceAPI
 
                 case "asset":
                 {
-                    var matches = FindAssetsByPath(id);
+                    var matches = FindByPath(id);
                     if (matches.Count == 0)
                     {
-                        problem = $"no asset at path '{id}'";
+                        problem = $"nothing at path '{id}'";
                         return false;
                     }
                     if (matches.Count > 1)
@@ -376,7 +395,7 @@ namespace BluePrinceAPI
                         // means the format genuinely cannot tell them apart, and
                         // picking one would produce an FSM wired to a plausible wrong
                         // object - which nothing downstream would catch.
-                        problem = $"{matches.Count} assets share the path '{id}'; cannot choose";
+                        problem = $"{matches.Count} objects share the path '{id}'; cannot choose";
                         return false;
                     }
                     result = matches[0].gameObject;
@@ -439,65 +458,6 @@ namespace BluePrinceAPI
         private static readonly Dictionary<string, Il2CppSystem.Type> _typeCache
             = new Dictionary<string, Il2CppSystem.Type>();
 
-        /// <summary>
-        /// A type from its full name.
-        ///
-        /// <c>Type.GetType</c> alone is enough in practice - IL2CPP merges everything
-        /// into one runtime image, so it finds <c>UnityEngine.AudioClip</c> and the
-        /// game's own <c>BluePrince.ActionButtonPairData</c> alike, which the CLR
-        /// semantics of "calling assembly plus mscorlib" would not lead you to expect.
-        /// The assembly walk stays as a fallback because that behaviour is a property
-        /// of this runtime rather than a documented guarantee, and 87 assemblies is a
-        /// cheap thing to be sure about.
-        /// </summary>
-        public static Il2CppSystem.Type FindType(string fullName)
-        {
-            if (string.IsNullOrEmpty(fullName)) return null;
-            if (_typeCache.TryGetValue(fullName, out var cached)) return cached;
-
-            Il2CppSystem.Type found = null;
-            try { found = Il2CppSystem.Type.GetType(fullName); }
-            catch (System.Exception) { }
-
-            if (found == null)
-            {
-                Il2CppSystem.Reflection.Assembly[] assemblies = null;
-                try { assemblies = Il2CppSystem.AppDomain.CurrentDomain.GetAssemblies(); }
-                catch (System.Exception) { }
-
-                for (var i = 0; assemblies != null && i < assemblies.Length && found == null; i++)
-                {
-                    try { found = assemblies[i].GetType(fullName); }
-                    catch (System.Exception) { }
-                }
-            }
-
-            _typeCache[fullName] = found;
-            return found;
-        }
-
-        private static Transform FindByAbsolutePath(string path)
-        {
-            if (string.IsNullOrEmpty(path)) return null;
-            var parts = path.Split('/');
-
-            Transform node = null;
-            var all = Resources.FindObjectsOfTypeAll<Transform>();
-            for (var i = 0; i < all.Length; i++)
-            {
-                var t = all[i];
-                if (t == null || t.parent != null) continue;
-                if (t.name != parts[0]) continue;
-                if (!t.gameObject.scene.IsValid()) continue;
-                node = t;
-                break;
-            }
-            if (node == null) return null;
-
-            for (var i = 1; i < parts.Length && node != null; i++)
-                node = node.Find(parts[i]);
-            return node;
-        }
 
         /// <summary>
         /// Assets matching an encoded identity.
@@ -530,7 +490,52 @@ namespace BluePrinceAPI
         /// The leaf comparison below is a cheap prefilter, not a fallback - it avoids
         /// building a path string for every one of ~143k transforms.
         /// </summary>
-        private static List<Transform> FindAssetsByPath(string path)
+        /// <summary>
+        /// A type by full name, cached. Tries Type.GetType first, then every loaded
+        /// assembly - an il2cpp type is often not in the calling assembly's view.
+        /// </summary>
+        public static Il2CppSystem.Type FindType(string fullName)
+        {
+            if (string.IsNullOrEmpty(fullName)) return null;
+            if (_typeCache.TryGetValue(fullName, out var cached)) return cached;
+
+            Il2CppSystem.Type found = null;
+            try { found = Il2CppSystem.Type.GetType(fullName); }
+            catch (System.Exception) { }
+
+            if (found == null)
+            {
+                Il2CppSystem.Reflection.Assembly[] assemblies = null;
+                try { assemblies = Il2CppSystem.AppDomain.CurrentDomain.GetAssemblies(); }
+                catch (System.Exception) { }
+
+                for (var i = 0; assemblies != null && i < assemblies.Length && found == null; i++)
+                {
+                    try { found = assemblies[i].GetType(fullName); }
+                    catch (System.Exception) { }
+                }
+            }
+
+            _typeCache[fullName] = found;
+            return found;
+        }
+
+        /// <summary>
+        /// Every transform whose FULL PATH is exactly <paramref name="path"/> - scene
+        /// objects and assets alike.
+        ///
+        /// It used to filter to assets, with a separate `abs:` walking scene roots. The
+        /// two are merged: measured at 375 root-level transforms with 375 distinct names,
+        /// the split disambiguated nothing, and it left the two halves on DIFFERENT
+        /// POLICIES - the scene walk took the first match while this counted and refused.
+        ///
+        /// The caller refuses on more than one hit. That is the point of returning a list
+        /// rather than a first match, and it now covers scene paths too: 1428 parents in
+        /// this game have same-named children, so a path CAN name two objects, and
+        /// guessing between them wires an FSM to a plausible wrong one that nothing
+        /// downstream would catch.
+        /// </summary>
+        private static List<Transform> FindByPath(string path)
         {
             var hits = new List<Transform>();
             var leaf = path.Substring(path.LastIndexOf('/') + 1);
@@ -540,7 +545,6 @@ namespace BluePrinceAPI
             {
                 var t = all[i];
                 if (t == null || t.name != leaf) continue;    // prefilter
-                if (t.gameObject.scene.IsValid()) continue;   // assets only
                 if (AbsolutePath(t) != path) continue;        // exact, or nothing
                 hits.Add(t);
             }

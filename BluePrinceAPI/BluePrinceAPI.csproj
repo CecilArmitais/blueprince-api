@@ -69,6 +69,14 @@
       <HintPath>$(InteropRefPath)\UnityEngine.AssetBundleModule.dll</HintPath>
       <Private>false</Private>
     </Reference>
+    <!-- AudioClip, for ArrayList proxies whose preFillType selects it. Its own
+         module again. NOTE this is the one reference here added for a type with
+         no subject in the game: zero AudioClip proxies ship, so the support is
+         implemented and untested rather than proven. See RoomFsmInstaller.Fill. -->
+    <Reference Include="UnityEngine.AudioModule">
+      <HintPath>$(InteropRefPath)\UnityEngine.AudioModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
   </ItemGroup>
 
   <!--
