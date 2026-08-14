@@ -127,16 +127,24 @@ work already sits — not a plan, and not a statement of what the author has in 
    One case is knowingly left: a tag *inside* a keyword (`Blue<b>print`) is coloured by
    us but not matched by the game's `StringContains`. Judged too niche to design around.
 
-4. **Rework how FSMs work.** The `Fsms` / `ArrayLists` arrays on `BpRoom`, their manifest
-   sections, and the API side that resolves them. Untouched by the component refactor:
-   the four phases deliberately stopped at the PlayMaker block, and the open question of
-   whether those two fields belong under Advanced was never answered.
+4. **Rework how FSMs work.** — ✅ SCOPED 2026-08-13, see *The FSM authoring rework* below
 
-5. **Is the Room Directory headline coloured by room type?** — RESEARCH, unconfirmed
+   The open question of whether those two fields belong under Advanced is answered by
+   deleting them: they become marker components parented to their own target.
 
-   The author's recollection, to be checked rather than assumed: for most room types the
-   directory headline is drawn in that type's colour, with `Blueprint` excluded and
-   `Blackprint` possibly also.
+5. ~~**Is the Room Directory headline coloured by room type?**~~ — ✅ BUILT 2026-08-13
+
+   The recollection was right, and `RoomTypeLine.AutoHeadline` now fills a blank headline
+   with the room's name in its highest-priority category's colour. Surveyed over all 169
+   engines: Bedroom 25/25, Green Room 24/24 and Shop 9/9 colour without exception, Hallway
+   and Red Room have named exceptions, and Blueprint (69 of 70 plain) and Blackprint (0 of
+   4 using its own colour) abstain — so both guesses in the original entry held. Seven
+   exceptions in total, all enumerated in `drafting-pipeline.md`.
+
+   Confirmed end to end on a Red Room + Shop custom room: exported as
+   `<color=#C20F00>My Room</color>` and the directory drew it red.
+
+   The original text below is kept because its framing was the useful part.
 
    Why it matters here. `BpRoom.Headline` is passed through to the manifest **untouched** —
    `RoomExporter` runs `StrIf(sb, "headline", room.Headline)`, with no colourising step.
@@ -162,6 +170,180 @@ work already sits — not a plan, and not a statement of what the author has in 
    Note the interaction with a room whose category we cannot detect: the type line is
    matched with `StringContains`, so a headline colour derived from it would inherit the
    same "spelling is what counts" rule.
+
+### The FSM authoring rework — scoped 2026-08-13
+
+**This is an authoring-side rework.** The manifest keeps its shape, and `RoomFsmInstaller`,
+`FsmImport` and the whole format are untouched until Phase 5, which adds one backward-
+compatible form to an existing field. That containment is the main argument for doing it:
+the thing being changed is the part with no design, and the part that works is not in the
+blast radius.
+
+#### What is decided
+
+- **FSMs and proxies become MARKER COMPONENTS parented to their target.** `BpFsm` and
+  `BpArrayList` replace `BpRoom.Fsms` / `BpRoom.ArrayLists`. There is no `Target` field —
+  the parent *is* the target, so the exporter derives the path from the hierarchy and an
+  entire class of authoring error stops existing (`CheckTargetInRoom` becomes unfailable).
+
+- **`BpFsm` stores the document as RAW JSON TEXT.** A serialized model mirroring the schema
+  was rejected on three counts: it cannot express `absent` vs `null` vs a value, which is a
+  distinction the format exists to carry; it cannot represent an open leaf taxonomy (30-odd
+  parameter kinds, `FsmProperty` nesting fifteen slots, `FsmArray` with six parallel typed
+  arrays); and it would make every schema change a two-language edit. Raw text also means
+  Phases 2–3 need **no format knowledge in Unity at all** — the exporter copies the string
+  verbatim, so byte-identity is preserved by construction.
+
+- **The editor parses to a GENERIC JSON DOM**, preserving insertion order and the original
+  source lexeme of every leaf. **Unity implements JSON, not the FSM schema.** Re-emitting an
+  untouched document is then byte-identical by construction rather than by matching
+  `Json.cs`'s conventions, and only leaves the author actually edited get reformatted.
+
+- **Display descriptors sit OVER the DOM as a cosmetic override.** Recognised action types
+  get ordering, grouping, an advanced section, tooltips and widget hints; everything else
+  falls back to the generic tree. Both paths write back to the same DOM nodes.
+
+  > **Descriptors control ORDER and GROUPING, never MEMBERSHIP.** Every key present in a
+  > node must render somewhere. A descriptor that is stale relative to the game must push
+  > unknown keys into the fallback section, never hide them — otherwise an author saves a
+  > document containing data they were never shown. This is "never silently drop" applied
+  > to the UI, and it is free if it is a rule from the start.
+
+- **Template mode is a checkbox plus a dropdown.** Ticking it hides everything but the
+  template name; the exporter synthesises the 220-byte stub. Measured: the game has **36
+  templates, 36 distinct names, zero duplicates**, so a flat dropdown needs no search or
+  grouping, and all three of our shipped door documents are already stubs.
+
+- **Ordering is not a problem and needs no UI.** The ordinal in a `fsmComponent` reference
+  only disambiguates **same-named** FSMs on one object, so distinct names make it 0 and
+  emission order stops mattering. Guarded by an export-time duplicate-name check rather
+  than by preserving an authorable array — which matters because template mode hides the
+  name field, and every stub ships as `"name": "FSM"`.
+
+- **PlayMaker's tooltip text is NOT redistributed.** It survives il2cpp and reads out
+  cleanly, but it is HutongGames' content, not a fact about an API, and shipping it in our
+  package would redistribute it. We write our own, paraphrased, with theirs as reference.
+  See Phase 1 for how that splits the artifacts.
+
+#### Phase 0 — the safety net — ✅ BUILT 2026-08-13
+
+`RoomExporter.VerifyStripped` walks the finished clone and **refuses the export** if any
+component from `BluePrince.RoomTools.Runtime` survived the strip, or if any component is a
+missing script. The rule is the ASSEMBLY rather than a list of type names, so `BpFsm` and
+`BpArrayList` are covered the day they exist without anyone remembering to come back.
+
+It is a no-op today — one component, on the root, destroyed the line above — and that is
+exactly why it went in first. A survivor is not a degraded room: an authoring component is
+a MonoBehaviour type the game does not have, so the prefab becomes **unloadable** and fails
+to deserialize with no useful error. Added now, the check can be seen passing before
+anything depends on it; added later alongside the markers, a bug in the check and a bug in
+the strip would be indistinguishable.
+
+> **A golden-output baseline was scoped and then dropped**, on the author's call. The idea
+> was to capture every room's manifest and documents byte for byte and gate the rework on
+> reproducing them. It does not fit how this project actually works: rooms are generated by
+> Create Room and used as-is, and only `my_room` is currently exported — so there is no
+> library of authored rooms to regress against, and a one-room golden is not worth the
+> ceremony. The acceptance criteria below are stated in terms that survive that.
+
+#### Phase 1 — the catalogue harvest
+
+The highest-leverage step, and it is what makes Phase 4 cheap. Runs against the live game
+through Bridge; the script lives in the repo so it is re-runnable per game build.
+
+**Two artifacts, and the split is legal as much as technical:**
+
+| artifact | contents | shipped? |
+|---|---|---|
+| `fsm-catalogue.json` | template names; action type `FullName`s; per-field name, type, declared order; and the structural flags — required, slider range, `UIHint` value, `ObjectType`. Facts about an API. **Plus our own tooltip text.** | **yes**, in the package |
+| the reference dump | the same, carrying PlayMaker's own `Tooltip` strings verbatim | **no** — local working file, not committed |
+
+Our tooltips are written from the reference dump, paraphrased. The structural metadata
+carries over as-is: a field's name, type, and whether it is required are not authorable
+expression.
+
+*Extraction note for whoever builds it:* the attribute text needs
+`Il2CppSystem.Convert.ToString(raw)`. Both `ToString()` (returns `"Il2CppSystem.Object"`)
+and `TryCast<Il2CppSystem.String>()` (throws *"is not an Il2Cpp reference type"*) fail —
+this cost three attempts and belongs in `bridge/NOTES.md` too.
+
+*Acceptance:* 36 templates enumerated; action types enumerated with a count; spot-check
+that shipped tooltips differ materially from the source strings.
+
+#### Phase 2 — `BpFsm`
+
+- Component: `Mode {Template, Document}`, a template name, a raw JSON string. No `Target`.
+- Inspector: template mode shows only the dropdown (catalogue-backed, free-text fallback so
+  a game update cannot block an author); document mode shows a plain text area for now.
+- Exporter: discover with `GetComponentsInChildren<BpFsm>(true)` — **`includeInactive` must
+  be true**, an FSM on a disabled object is easy to author and easy to miss; derive the
+  target path from the hierarchy; generate one TextAsset per marker; add them to the bundle
+  roots exactly as `CollectAsset` does today; strip every marker.
+- Document names derive from the hierarchy path, unique within a bundle by construction —
+  `BundleLoader.FindText` resolves by name, so collisions would be ambiguous.
+- Hard error if `BpRoom.Fsms` is non-empty, so nothing half-migrated can ship. Four rooms ×
+  six entries is a manual migration; no converter tool.
+- Export-time duplicate-name check for two FSMs on one object.
+- `DoorTemplates` and `Assets/RoomTools/DoorTemplates/` go away.
+
+*Acceptance:* the three generated template stubs are **byte-identical** to the three
+currently shipped under `DoorTemplates/` — 220 bytes each, hand-checkable — and a room made
+by Create Room exports, deploys, and opens its doors in game. That end-to-end check is what
+this project has always actually validated with; the stub comparison is what makes it
+specific.
+
+#### Phase 3 — `BpArrayList`
+
+Mechanically the same. Kept separate from Phase 2 so one new thing is in flight at a time.
+
+*Acceptance:* a room carrying a proxy exports, deploys, and the proxy arrives with the
+right `referenceName` and entry count — which the installer already logs.
+
+#### Phase 4 — the JSON editor
+
+Pure addition on top of the string field; nothing structural depends on it, so it can be
+built or abandoned without touching the migration.
+
+- Generic JSON DOM: insertion-ordered, source lexeme retained per leaf.
+- Tree UI with collapsible nested sections.
+- Descriptor overlay from the catalogue, under the membership rule above.
+
+*Acceptance, and it is the sharp one:* **parse → change nothing → re-emit is byte-identical**,
+over every document to hand — the three shipped stubs plus a full graph exported from the
+live game, which is where the interesting cases are. That single test catches the
+`absent`/`null` collapse, key-order drift and float reformatting at once. If it does not
+pass, the editor is not ready however good the UI looks.
+
+#### Phase 5 — `BpExternalTarget`
+
+Last: the only importer change, the only one that can break the game rather than one room,
+and additive to a field that stays backward-compatible — a bare relative path keeps meaning
+exactly what it means today.
+
+- Marker holding an `FsmRef`-encoded string, reusing the existing `abs:` / `pool:` / `uobj:`
+  resolver rather than inventing a second scheme. FSMs parented to it install on the
+  referenced object.
+- `RoomFsmInstaller.Resolve` gains a branch: prefixed forms go to `FsmRef`, bare paths walk
+  from the room root as now.
+- **Destroy-same-named before installing.** A day transition reloads the scene and
+  registration re-runs, so an external FSM on a `DontDestroyOnLoad` object — the one class
+  of object that survives the reload — would otherwise stack a component per day.
+
+Accepted risk, stated so it is a decision rather than an oversight: an FSM on a `__SYSTEM`
+object can break the game, and it ships in someone's mod. That is the cost of letting
+competent authors reach outside the room at all, and it is the same bargain every modding
+API makes.
+
+*Acceptance:* install on a DDOL object, pass a day transition, confirm exactly one component.
+
+#### Explicitly not in scope
+
+- **A node-graph FSM editor.** The tree UI edits a document; it does not draw a state
+  machine.
+- **Validating in-game names at export.** The exporter cannot know what the target build
+  contains, so a name checked against a stale catalogue proves nothing. The importer already
+  checks against the real thing and fails with a Problem naming the fix — catalogue for
+  discoverability, importer for correctness.
 
 ### The room component refactor — decided 2026-08-09
 
