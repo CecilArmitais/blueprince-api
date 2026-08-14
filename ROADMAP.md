@@ -295,7 +295,7 @@ with the dump as reference and nothing of theirs is redistributed.
 `"Il2CppSystem.Object"`) and `TryCast<Il2CppSystem.String>()` (throws *"is not an Il2Cpp
 reference type"*) fail. Belongs in `bridge/NOTES.md` as well.
 
-#### Phase 2 — `BpFsm`
+#### Phase 2 — `BpFsm` — ✅ BUILT 2026-08-13, verified in game
 
 - Component: `Mode {Template, Document}`, a template name, a raw JSON string. No `Target`.
 - Inspector: template mode shows only the dropdown (catalogue-backed, free-text fallback so
@@ -317,14 +317,14 @@ by Create Room exports, deploys, and opens its doors in game. That end-to-end ch
 this project has always actually validated with; the stub comparison is what makes it
 specific.
 
-#### Phase 3 — `BpArrayList`
+#### Phase 3 — `BpArrayList` — ✅ BUILT 2026-08-13, all fifteen types
 
 Mechanically the same. Kept separate from Phase 2 so one new thing is in flight at a time.
 
 *Acceptance:* a room carrying a proxy exports, deploys, and the proxy arrives with the
 right `referenceName` and entry count — which the installer already logs.
 
-#### Phase 4 — the JSON editor
+#### Phase 4 — the JSON editor — ◑ TREE BUILT, descriptor overlay not started
 
 Pure addition on top of the string field; nothing structural depends on it, so it can be
 built or abandoned without touching the migration.
@@ -390,7 +390,7 @@ would have written the stale cached string back over every edit — working for 
 and then vanishing. It goes through the `SerializedProperty` now, which also gets Undo for
 free.
 
-#### Phase 5 — `BpExternalTarget`
+#### Phase 5 — `BpExternalTarget` — ✅ BUILT 2026-08-13, verified across a day transition
 
 Last: the only importer change, the only one that can break the game rather than one room,
 and additive to a field that stays backward-compatible — a bare relative path keeps meaning
@@ -411,6 +411,42 @@ competent authors reach outside the room at all, and it is the same bargain ever
 API makes.
 
 *Acceptance:* install on a DDOL object, pass a day transition, confirm exactly one component.
+
+> **PASSED — on the second attempt, and the first one was a false pass worth recording.**
+>
+> The installer was originally on the WRONG TRIGGER. Both internal and external entries
+> went in once, at registration, justified by "registration re-runs every day". It does
+> not: the POOL re-application is daily, room building is not, and I generalised from one
+> to the other without checking. The log settles it - `installed 9 FSM(s)` appears once
+> across two days while the engine rebuild and pool rejoin appear twice.
+>
+> That bug was invisible because of the target I chose. The API's own template holder is
+> `DontDestroyOnLoad`, so it survives the reload and an install-once FSM stays on it - the
+> single case where the wrong trigger still works. **Any target under `__SYSTEM` would have
+> lost its FSM overnight, silently.** Caught by the author reading the log, not by the test.
+>
+> The fix is a split by lifetime rather than a patch:
+>
+> | | trigger | why |
+> |---|---|---|
+> | internal | once per process, at `Add` | the prefab is DDOL; re-installing would double it |
+> | external | **every scene load, in `Apply`** | the host is usually rebuilt; when it is not, `RemoveExisting` stops it stacking |
+>
+> `Install` takes an `externalPass` flag and both loops filter symmetrically on it, so
+> "unchanged for internal rooms" is true by construction rather than by inspection.
+>
+> Verified in game across a day transition:
+>
+> ```
+> installed 8 FSM(s)            x1   internal, once per process
+> installed 1 EXTERNAL FSM(s)   x2   once per scene load
+> replaced 1 existing FSM(s) named 'BpExternalTargetProbe'   day two only
+> holder: exactly 1 FSM, same instanceID, 0 copies elsewhere
+> ```
+>
+> `RemoveExisting` also gains a correct justification. It is not for a daily reinstall - it
+> is for the MINORITY case of a host that survives the reload and would otherwise collect
+> one copy per day.
 
 #### Explicitly not in scope
 

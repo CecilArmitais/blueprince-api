@@ -708,6 +708,24 @@ namespace BluePrinceAPI
                 return;
             }
 
+            // EXTERNAL FSMs AND PROXIES GO IN HERE, not at registration.
+            //
+            // A room's own prefab lives under a DontDestroyOnLoad holder and survives the
+            // day, so its internal rig is installed once per process. An object OUTSIDE the
+            // room has no such guarantee - most of the game, everything under `__SYSTEM`
+            // included, is destroyed and rebuilt on this very scene load - so anything the
+            // room installed there yesterday is already gone.
+            //
+            // Not fatal to the apply, deliberately. An external target that has moved or
+            // vanished is a broken EFFECT, not a broken room, and refusing to register the
+            // room because something elsewhere in the game changed would be the worse
+            // outcome. It is an error in the log, never silent.
+            if (!RoomFsmInstaller.Install(handle.Prefab, def, externalPass: true))
+                log?.LogError(
+                    $"room '{def.Id}': its EXTERNAL FSM or proxy did not install this scene. The " +
+                    "room itself is fine and is still being registered; whatever it was meant to " +
+                    "do outside itself will not happen today.");
+
             var engine = RoomBuilder.CreateEngine(def, handle.Prefab, rotator, refs, out var engineFsm);
             handle.Engine = engine;
 

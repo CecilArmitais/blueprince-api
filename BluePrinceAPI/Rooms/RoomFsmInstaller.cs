@@ -44,8 +44,32 @@ namespace BluePrinceAPI
         /// <summary>
         /// Install everything the definition asks for. Returns false if anything
         /// failed, in which case the caller must not register the room.
+        ///
+        /// ── WHY THIS RUNS TWICE, ON DIFFERENT TRIGGERS ───────────────────────────
+        ///
+        /// The two kinds of target have different lifetimes, and one pass cannot serve
+        /// both:
+        ///
+        ///   INTERNAL  onto the room's own prefab, which lives under a DontDestroyOnLoad
+        ///             holder and therefore survives every day transition. Installing
+        ///             once per PROCESS is correct - and re-installing would double it.
+        ///
+        ///   EXTERNAL  onto an object the room does not own. Most of the game is
+        ///             destroyed and rebuilt on every scene load - everything under
+        ///             `__SYSTEM` is - so an FSM put there on day one is simply GONE on
+        ///             day two, and nothing would notice.
+        ///
+        /// So external entries are installed from the PER-SCENE apply pass instead, which
+        /// is the same pass that rebuilds the engine and rejoins the pools.
+        ///
+        /// > **This was wrong until 2026-08-13, and the test hid it.** Both kinds went in
+        /// > once, at registration, on the reasoning that "registration re-runs every day".
+        /// > It does not: the pool re-application does, and room building does not. The
+        /// > first external target was tested against the API's own DDOL holder, which is
+        /// > the one object in the game that survives - so it passed while every other
+        /// > target would have silently stopped working after a day.
         /// </summary>
-        public static bool Install(GameObject prefab, RoomDefinition def)
+        public static bool Install(GameObject prefab, RoomDefinition def, bool externalPass = false)
         {
             if (prefab == null || def == null) return true;
 
@@ -56,13 +80,21 @@ namespace BluePrinceAPI
             // ── proxies ──────────────────────────────────────────────────────
             if (wantProxies)
                 for (var i = 0; i < def.ArrayLists.Count; i++)
+                {
+                    if (IsExternal(def.ArrayLists[i].Target) != externalPass) continue;
                     if (!InstallProxy(prefab, def, def.ArrayLists[i], i))
                         return false;
+                }
 
             if (!wantFsms) return true;
 
             // ── FSMs, as one batch ───────────────────────────────────────────
             var items = new List<FsmImportItem>();
+
+            // Document names PARALLEL TO `items`, not to def.Fsms. The two diverge as soon
+            // as the pass filters, and indexing the wrong one makes every problem message
+            // name a document that was not the one that failed.
+            var itemNames = new List<string>();
             for (var i = 0; i < def.Fsms.Count; i++)
             {
                 var spec = def.Fsms[i];
@@ -72,6 +104,8 @@ namespace BluePrinceAPI
                         $"room '{def.Id}': fsms[{i}] has no document name.");
                     return false;
                 }
+
+                if (IsExternal(spec.Target) != externalPass) continue;
 
                 var host = Resolve(prefab, spec.Target, out var why);
                 if (host == null)
@@ -90,18 +124,37 @@ namespace BluePrinceAPI
                     return false;
                 }
 
+                // AN EXTERNAL HOST IS NOT OURS, so installing onto it has to be idempotent.
+                //
+                // This pass runs on EVERY scene load, because most external hosts are
+                // rebuilt then and would otherwise lose the FSM after one day. The ones
+                // that are NOT rebuilt are the problem this line solves: a
+                // DontDestroyOnLoad object comes through the reload still carrying
+                // yesterday's copy, and without this it would gain another every day.
+                //
+                // Same-NAMED rather than same-anything: the name is what the document
+                // declares and what another FSM would address it by, so it is the identity
+                // that matters. Removing it before the batch means pass 1 reserves a fresh
+                // component rather than finding two.
+                if (externalPass) RemoveExisting(host, json, def.Id);
+
                 items.Add(new FsmImportItem(json, host));
+                itemNames.Add(spec.Document);
             }
+
+            // Nothing of this kind in this room - the common case for the external pass,
+            // which runs for every room on every scene load.
+            if (items.Count == 0) return true;
 
             var batch = FsmImport.FromJsonBatch(items);
             if (!batch.Ok)
             {
                 Plugin.Logger?.LogError(
-                    $"room '{def.Id}': {def.Fsms.Count} FSM document(s) refused - {batch}");
+                    $"room '{def.Id}': {items.Count} FSM document(s) refused - {batch}");
                 for (var i = 0; i < batch.Results.Count; i++)
                     for (var k = 0; k < batch.Results[i].Problems.Count; k++)
                         Plugin.Logger?.LogError(
-                            $"   [{def.Fsms[i].Document}] {batch.Results[i].Problems[k]}");
+                            $"   [{itemNames[i]}] {batch.Results[i].Problems[k]}");
                 return false;
             }
 
@@ -109,10 +162,10 @@ namespace BluePrinceAPI
             for (var i = 0; i < batch.Results.Count; i++)
                 for (var k = 0; k < batch.Results[i].Notes.Count; k++)
                     Plugin.Logger?.LogWarning(
-                        $"room '{def.Id}' [{def.Fsms[i].Document}] {batch.Results[i].Notes[k]}");
+                        $"room '{def.Id}' [{itemNames[i]}] {batch.Results[i].Notes[k]}");
 
             Plugin.Logger?.LogInfo(
-                $"room '{def.Id}': installed {def.Fsms.Count} FSM(s) - {batch}");
+                $"room '{def.Id}': installed {items.Count} {(externalPass ? "EXTERNAL " : "")}FSM(s) - {batch}");
             return true;
         }
 
@@ -525,6 +578,68 @@ namespace BluePrinceAPI
             return true;
         }
 
+        // ── external targets ─────────────────────────────────────────────────
+
+        /// <summary>
+        /// Does this target name something outside the room?
+        ///
+        /// By PREFIX only. A relative path inside the room cannot start with one of these
+        /// - they are the FSM format's reference schemes - so the test is exact rather than
+        /// heuristic, and every document written before external targets existed keeps its
+        /// original meaning.
+        ///
+        /// `owner` is deliberately NOT accepted. It means "the FSM's own GameObject", and
+        /// at this point there is no FSM yet - only a host being chosen for one.
+        /// </summary>
+        private static bool IsExternal(string target)
+        {
+            if (string.IsNullOrWhiteSpace(target)) return false;
+            var t = target.Trim();
+            return t.StartsWith("asset:") || t.StartsWith("pool:") || t.StartsWith("uobj:");
+        }
+
+        /// <summary>
+        /// Remove any FSM already on <paramref name="host"/> that this document would be a
+        /// second copy of, matched by the name the document declares.
+        ///
+        /// Only ever called for EXTERNAL hosts. A room's own objects come back fresh with
+        /// the prefab, so there is nothing to collide with; an object outside the room may
+        /// have survived the day transition carrying yesterday's install.
+        ///
+        /// A document whose name cannot be read is left alone rather than guessed at: the
+        /// import will refuse it a moment later with a better message than anything this
+        /// could produce, and destroying components on an object we do not own, on a guess,
+        /// is the wrong side to err on.
+        /// </summary>
+        private static void RemoveExisting(GameObject host, string json, string roomId)
+        {
+            string name = null;
+            try
+            {
+                using (var doc = JsonDocument.Parse(json))
+                    name = Text(doc.RootElement, "name");
+            }
+            catch (System.Exception) { return; }
+
+            if (string.IsNullOrEmpty(name)) return;
+
+            var existing = host.GetComponents<PlayMakerFSM>();
+            var removed = 0;
+            for (var i = 0; i < existing.Length; i++)
+            {
+                if (existing[i] == null) continue;
+                if (existing[i].FsmName != name) continue;
+                Object.DestroyImmediate(existing[i]);
+                removed++;
+            }
+
+            if (removed > 0)
+                Plugin.Logger?.LogInfo(
+                    $"room '{roomId}': replaced {removed} existing FSM(s) named '{name}' on an " +
+                    "external target. Expected on a day transition - the object outlived the " +
+                    "room, so yesterday's copy is still on it.");
+        }
+
         // ── target resolution ────────────────────────────────────────────────
 
         /// <summary>
@@ -542,10 +657,40 @@ namespace BluePrinceAPI
         /// comment here used to anticipate: one root, empty means it, a path is relative
         /// to it. Nothing an author wrote had to change, which was the point of splitting
         /// EMPTY from "." in the first place.
+        ///
+        ///   A PREFIXED REF -> somewhere OUTSIDE the room entirely, through `FsmRef`.
+        ///
+        /// The prefix is what separates the two, and it is why this stayed backward
+        /// compatible: a bare relative path can never begin with `asset:`, `pool:` or
+        /// `uobj:`, so every document written before external targets existed still means
+        /// exactly what it meant. The schemes are the ones the FSM format already uses,
+        /// reusing that resolver rather than inventing a second way to name an object.
+        ///
+        /// **This is the one place the API will touch something the room does not own.**
+        /// An FSM on a `__SYSTEM` object can break the game rather than one room, and it
+        /// ships in someone's mod. That is a deliberate bargain - the alternative is that
+        /// a competent author cannot reach outside the room at all - and the installer's
+        /// job is to make the failure loud rather than to prevent the capability.
         /// </summary>
         private static GameObject Resolve(GameObject prefab, string target, out string why)
         {
             why = null;
+
+            if (IsExternal(target))
+            {
+                Object resolved;
+                string problem;
+                if (!FsmRef.TryResolve(target.Trim(), prefab.transform, out resolved, out problem))
+                { why = problem; return null; }
+
+                var go = resolved == null ? null : resolved.TryCast<GameObject>();
+                if (go == null)
+                {
+                    why = "that reference resolved to something that is not a GameObject";
+                    return null;
+                }
+                return go;
+            }
 
             // The room as the GAME sees it - the object it addresses by name.
             if (string.IsNullOrWhiteSpace(target)) return prefab;
