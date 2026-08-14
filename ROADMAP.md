@@ -246,29 +246,54 @@ the strip would be indistinguishable.
 > library of authored rooms to regress against, and a one-room golden is not worth the
 > ceremony. The acceptance criteria below are stated in terms that survive that.
 
-#### Phase 1 — the catalogue harvest
+#### Phase 1 — the catalogue harvest — ✅ HARVESTED 2026-08-13, tooltips deferred to Phase 4
 
-The highest-leverage step, and it is what makes Phase 4 cheap. Runs against the live game
-through Bridge; the script lives in the repo so it is re-runnable per game build.
+Runs against the live game through Bridge. The harvester is committed as
+`Editor/FsmCatalogue/harvest-fsm-catalogue.cs.txt` — `.cs.txt` because Unity would
+otherwise compile it and fail on `Il2CppSystem` / `PlayMakerFSM`, which exist only in the
+game process.
+
+Measured: **36 templates, 354 action types, 1976 fields** — 1548 carrying a Tooltip, 518 a
+UIHint, 443 RequiredField. 333 of the 354 types are stock `HutongGames.PlayMaker.Actions`;
+the rest are Rewired (10), ES3 (8) and two others.
+
+`Editor/FsmCatalogue/fsm-catalogue.json` ships the structure, sorted by usage. **Tooltips
+are omitted rather than emitted empty** — absence is the designed state, and it renders
+exactly as the generic fallback does today, so the file is correct at every stage of the
+writing rather than only at the end.
+
+> **Writing the tooltips is deferred to Phase 4, action by action** — decided rather than
+> postponed. Two reasons. Writing them now is writing blind: what a tooltip needs to say
+> depends on what the layout around it already shows, and that layout does not exist yet.
+> And doing descriptor and tooltips together per action makes "supported" **binary per
+> action** instead of a spectrum, which keeps the generic fallback exercised throughout.
+>
+> The usage curve says how far this ever needs to go — **11 types are 50% of all 252,904
+> action instances, 38 are 80%, 85 are 95%**. The top six (`SendEvent`, `SetFsmInt`,
+> `ActivateGameObject`, `MousePickEvent`, `GetFsmGameObject`, `Wait`) are a third of
+> everything and total 32 tooltips between them. This is never a 1548-field slog unless
+> someone chooses to make it one.
 
 **Two artifacts, and the split is legal as much as technical:**
 
 | artifact | contents | shipped? |
 |---|---|---|
-| `fsm-catalogue.json` | template names; action type `FullName`s; per-field name, type, declared order; and the structural flags — required, slider range, `UIHint` value, `ObjectType`. Facts about an API. **Plus our own tooltip text.** | **yes**, in the package |
-| the reference dump | the same, carrying PlayMaker's own `Tooltip` strings verbatim | **no** — local working file, not committed |
+| `fsm-catalogue.json` | template names; action type `FullName`s; per-field name, type, declared order; and the structural flags — required, slider, `UIHint`, `ObjectType`. Facts about an API. Our tooltips are added here as they are written. | **yes**, in the package |
+| the reference dump | the same, carrying PlayMaker's own `Tooltip` strings verbatim | **no** — local working file, never committed |
 
-Our tooltips are written from the reference dump, paraphrased. The structural metadata
-carries over as-is: a field's name, type, and whether it is required are not authorable
-expression.
+The structural metadata carries over as-is: a field's name, type, and whether it is
+required are not authorable expression. The tooltip *text* is, so ours are paraphrased
+with the dump as reference and nothing of theirs is redistributed.
 
-*Extraction note for whoever builds it:* the attribute text needs
-`Il2CppSystem.Convert.ToString(raw)`. Both `ToString()` (returns `"Il2CppSystem.Object"`)
-and `TryCast<Il2CppSystem.String>()` (throws *"is not an Il2Cpp reference type"*) fail —
-this cost three attempts and belongs in `bridge/NOTES.md` too.
+> **A re-harvest must MERGE tooltips forward, never overwrite.** Ours are hand-written
+> into the shipped file, so regenerating from a fresh dump without carrying them across by
+> (actionType, field) would silently delete the whole writing effort. Stated in the
+> harvester's own header too, because that is where someone will be standing.
 
-*Acceptance:* 36 templates enumerated; action types enumerated with a count; spot-check
-that shipped tooltips differ materially from the source strings.
+*Extraction trap, which cost three attempts:* the attribute text needs
+`Il2CppSystem.Convert.ToString(raw)`. Both `ToString()` (returns the literal
+`"Il2CppSystem.Object"`) and `TryCast<Il2CppSystem.String>()` (throws *"is not an Il2Cpp
+reference type"*) fail. Belongs in `bridge/NOTES.md` as well.
 
 #### Phase 2 — `BpFsm`
 
@@ -307,6 +332,16 @@ built or abandoned without touching the migration.
 - Generic JSON DOM: insertion-ordered, source lexeme retained per leaf.
 - Tree UI with collapsible nested sections.
 - Descriptor overlay from the catalogue, under the membership rule above.
+
+**The unit of work here is ONE ACTION TYPE, done completely** — its field order, its
+grouping and Advanced section, its widget hints, and its tooltips, together in one go.
+That is what keeps "supported" binary rather than a spectrum, and it is why the tooltips
+were not written during Phase 1: each one is written against the layout it appears in.
+
+Work the usage order and stop wherever it stops paying: `SendEvent`, `SetFsmInt`,
+`ActivateGameObject`, `MousePickEvent`, `GetFsmGameObject`, `Wait` are a third of every
+action instance in the game and 32 tooltips between them. Everything not yet reached
+renders generically, which is the status quo — never a regression.
 
 *Acceptance, and it is the sharp one:* **parse → change nothing → re-emit is byte-identical**,
 over every document to hand — the three shipped stubs plus a full graph exported from the
