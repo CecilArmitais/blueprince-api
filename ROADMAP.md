@@ -349,6 +349,47 @@ live game, which is where the interesting cases are. That single test catches th
 `absent`/`null` collapse, key-order drift and float reformatting at once. If it does not
 pass, the editor is not ready however good the UI looks.
 
+> **PASSED 2026-08-13, and the design is why rather than the care taken.** `BpJson` nodes
+> hold SOURCE SPANS, and `Write` splices — it copies the original text and substitutes only
+> the regions an author edited. With no edits it returns the input string itself, so
+> byte-identity is not something the writer achieves, it is something it never gets the
+> chance to break. Whitespace, indentation, key order and `7.2500` staying `7.2500` all come
+> free, and `absent` vs `null` survives because a missing key has no node while a present
+> `null` does.
+>
+> ```
+> IDENTICAL  example_items_fsm.json    41501 chars      <- the 11-state item rig
+> IDENTICAL  fsm-catalogue.json       199855 chars
+> IDENTICAL  my_room.manifest.json      1986 chars
+> IDENTICAL  door_*_fsm.json x3, example_items_proxy, example_room_relay
+> ok absent-is-absent · null-present · number-verbatim · key-order · revert-restores-source
+> ```
+>
+> **Tested OFFLINE, and deliberately so.** `BpJson.cs` has no UnityEngine dependency, so a
+> throwaway console project compiles THE REAL FILE — not a copy, which would drift — and
+> runs the whole corpus in a second. That is a better test than an in-editor one: no game,
+> no editor, reproducible, and it can run in CI. Worth promoting from scratch harness to a
+> kept test.
+
+#### Phase 4 status
+
+- **`BpJson`** — span-preserving parser and splicing writer. **Built and verified offline.**
+- **`BpFsmTreeGUI`** — nested foldouts over the DOM. Collapsed by default, because IMGUI
+  builds every control in an open block and the rig is a few thousand nodes. Numbers use a
+  TEXT field so a float control cannot reformat them; `null` is shown and never silently
+  filled in. **Written, NOT yet compiled by Unity.**
+- **`BpFsmEditor`** — tree with a Raw-text escape hatch, which is also the only way to
+  *paste* a document since the tree edits values but cannot add or remove keys.
+  **Written, NOT yet compiled by Unity.**
+- **The descriptor overlay is NOT started.** Ordering, grouping, Advanced sections and
+  tooltips from the catalogue, under the membership rule.
+
+One bug found by review rather than by running: the editor first assigned `f.Json` directly
+while `OnInspectorGUI` was inside an `Update()`/`ApplyModifiedProperties()` pair, so Apply
+would have written the stale cached string back over every edit — working for one repaint
+and then vanishing. It goes through the `SerializedProperty` now, which also gets Undo for
+free.
+
 #### Phase 5 — `BpExternalTarget`
 
 Last: the only importer change, the only one that can break the game rather than one room,
