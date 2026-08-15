@@ -333,6 +333,36 @@ static class Program
                 Expect("6 Gamepad actions", gamepad == 6, gamepad.ToString());
                 Expect("BluePrince holds 8 BP_* plus 5 overridden", bp == 13, bp.ToString());
 
+                // THE SHORTLIST IS HAND-WRITTEN FULL NAMES, so a typo has no symptom:
+                // the picker skips what it cannot resolve and the entry just is not
+                // there. Nothing at runtime would ever say so.
+                var missing = new List<string>();
+                foreach (var want in BpFsmActions.Common)
+                {
+                    var hit = false;
+                    foreach (var t in BpFsmActions.All) if (t.FullName == want) hit = true;
+                    if (!hit) missing.Add(want);
+                }
+                Expect("every Common action resolves", missing.Count == 0,
+                       string.Join(", ", missing.ToArray()));
+                Expect("Common has no duplicates",
+                       new HashSet<string>(BpFsmActions.Common).Count == BpFsmActions.Common.Length,
+                       "");
+
+                // The two that carry an argument about WHY the list is curated rather
+                // than computed: one is 330th by frequency, the other loses to GetKeyDown
+                // 876 to 2676 on raw uses and beats it 183 to 64 on breadth.
+                var hasDebug = false; var hasRewired = false; var hasGetKeyDown = false;
+                foreach (var c in BpFsmActions.Common)
+                {
+                    if (c.EndsWith(".DebugFsmVariable")) hasDebug = true;
+                    if (c.EndsWith(".RewiredPlayerGetButtonDown")) hasRewired = true;
+                    if (c.EndsWith(".GetKeyDown")) hasGetKeyDown = true;
+                }
+                Expect("Common keeps the debug action frequency would drop", hasDebug, "");
+                Expect("Common prefers Rewired over GetKeyDown",
+                       hasRewired && !hasGetKeyDown, "");
+
                 // Deprecated types stay pickable when the game already uses them: a
                 // document containing one must not become uneditable.
                 var obs = 0; var obsUsed = 0;

@@ -1040,8 +1040,79 @@ Four of the five recognised keys have a single variant, so the "+" now inserts d
 instead of opening a one-item menu. Only `variables` still asks, and it asks with a flat
 list of the nine value types rather than a `New variable/…` submenu.
 
+#### Phase 6 — the catalogue is the library, and the picker has a shape — ✅ BUILT 2026-08-15
+
+Phase 4's picker offered 354 action types ordered by use. Asking whether a "Common
+actions" shortlist was worth building turned up the reason it had to be: **the catalogue
+was a census of what Blue Prince happens to call, not of what PlayMaker offers.**
+
+> **1395 of 1749 types — 80% of the library — could not be picked at all.** The harvester
+> built its type list by walking FSMs, so its minimum `uses` was 1 and nothing sat at 0.
+> A shipped game contains no debug actions BY CONSTRUCTION, so the failure was worst
+> exactly where it hurts: the entire `Debug` category (17 actions) was absent, and those
+> are what an author reaches for when an FSM will not fire.
+>
+> The harvester now enumerates all 87 loaded assemblies. Not just Assembly-CSharp — 26 of
+> the original 354 live in `ES3PlayMaker` and `Rewired.Integration.PlayMaker`, and a
+> single-assembly scan would have dropped them silently. The used set is unioned in as a
+> backstop, so the derive reports `-0` removed as a structural guarantee rather than luck.
+>
+> **`uses` survives as an ordering signal, measured by BREADTH rather than volume.**
+> Distinct FSMs that use a thing, not total occurrences: a few enormous machines dominate
+> the raw count. `SetParent` rises 26 ranks on breadth, `PmtSpawn` falls 13. The two
+> rankings agree on the top 7 and diverge sharply after.
+
+**Grouping is PlayMaker's own `[ActionCategory]`, not the alphabet.** The alphabet is the
+obvious axis and a bad one: verb-first naming puts 36% of the library in `G` (256) and `S`
+(212) while `J/X/Y/Z` are empty, and "move an object" lives under S, T and M — so choosing
+a letter requires already knowing the name, and anyone who knows the name uses the search
+box. The category attribute is present on 1734 of 1749 and is already a path
+(`ArrayMaker/ArrayList`), mapping straight onto `AdvancedDropdown` nesting.
+[PlayMaker's own Action Reference](https://hutonggames.fogbugz.com/default.asp?W2)
+confirms the scheme is one level deep; the only nesting in the data is three third-party
+packs namespacing themselves.
+
+> **The 15 uncategorised were not 15 mysteries.** Cross-referencing that reference
+> accounts for 10 — six `Gamepad*` belong to a `Gamepad` category PlayMaker documents and
+> this build ships without, four `FsmArray*` to `Array` — and the remaining five are Blue
+> Prince's own. They live in `category-overrides.json`, applied by `derive-catalogue.py`,
+> because fifteen hand edits inside 1.3 MB of generated JSON would be unreviewable and the
+> next harvest would erase them without a word. The derive reports both ways that file can
+> rot: a row naming an action that no longer exists, and a row that replaces a harvested
+> category rather than filling a gap.
+
+**Within a category, used-first then alphabetical.** Categories are wildly uneven in how
+much of them this game touches — `Rewired` holds 359 and Blue Prince calls 12, `Easy Save
+3` holds 50 and it calls 8. Sorting by `uses` floats the real ones to the top of their own
+category without hiding anything, and alphabetical breaks the tie so the tail stays
+browsable. Obsolete types sort last; the two that are used in-game (`BroadcastEvent`,
+`SendEventToFsm`) stay pickable, because a document containing one must not become
+uneditable.
+
+> **The shortlist is curated, and that is the point.** Frequency describes the game, not
+> the author. `DebugLog` is used 6 times and ranks ~330th; a frequency-ranked shortlist
+> would omit precisely what a stuck author needs. The sharpest case is input:
+> `GetKeyDown` beats `RewiredPlayerGetButtonDown` 2676 to 876 on raw uses and **loses 64
+> to 183 on breadth** — it is concentrated in keyboard-literal screens (`RESOLUTIONS`, the
+> password entry) while the Rewired action spans actual gameplay and is the one that
+> respects rebinding and gamepads. The shortlist carries the Rewired action and omits
+> `GetKeyDown` entirely. `SetProperty` and `CallMethod` are also omitted despite ranking
+> 8th and 11th: generic reflection escape hatches, where a beginner gets a silent no-op
+> rather than an error.
+>
+> Verified in-editor by reflecting on `BuildRoot`, since the offline harness cannot see a
+> `UnityEditor` type: 76 top-level entries, 26 in the shortlist, 1775 leaves (1749 + the
+> shortlist's deliberate duplicates), depth 3 where `ArrayMaker/ArrayList` needs it, and
+> zero leaves whose id disagrees with its label. Folders carry `id = -1` on purpose — the
+> default is 0, a valid index, so a folder left at the default would silently insert
+> whichever action sorted first.
+
 #### Explicitly not in scope
 
+- **Folding small categories into "Other".** Proposed and dropped. 30 categories hold
+  fewer than 10 actions, but with a search box 75 predictable alphabetical entries beat 46
+  plus a grab-bag in which `Color` and the `Gamepad` category we just created become
+  harder to find, not easier.
 - **Adding a key the template omitted, in the tree.** The Raw text box does it. The tree
   cannot add object members and — since `a0074d2`, the Phase 2 fixup — cannot remove them
   either, which is what makes that symmetric rather than a trap.
