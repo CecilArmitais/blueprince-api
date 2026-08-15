@@ -962,13 +962,33 @@ the matching writers.
 > that hardened into a required key set would erase that distinction at the point of
 > authoring.
 
-#### Phase 4 — the action picker
+#### Phase 4 — the action picker — ✅ BUILT 2026-08-15, overlay still not started
 
 Adding to an `actions` array needs a type before it can produce fields, so this one is a
 picker rather than a template. **The data already exists**: `fsm-catalogue.json` carries
 354 action types, each with its field list, `required` flags, and a `uses` count — so the
 picker can be ordered by real frequency rather than alphabetically, and `SendEvent` (20,483
 uses) sits where it belongs.
+
+> **BUILT, and the failure mode that warning names is avoided.** The catalogue is parsed
+> once, in `BpFsmActions`, which already holds the per-type field list the overlay wants —
+> one table over the 354 types rather than two. The overlay itself is still not started.
+>
+> **Every field is emitted, not only the 443 marked required.** The tree cannot add a key
+> to an object, so a field left out is one the author cannot reach without the Raw text
+> box; the median action carries six, so writing all of them costs little and strands
+> nobody. The `required` flag goes unused for that reason.
+>
+> **A field with no shape worth guessing is written `{"kind": …, "absent": true}`** —
+> which the format already means: the wrapper object is missing, so the importer leaves
+> whatever the action constructed for itself. That covers `FsmVar`, `FsmArray`,
+> `FsmProperty`, `FsmEventTarget` and the enums, about 5% of fields, where a guessed
+> structure would import cleanly and misbehave. `FsmOwnerDefault` — the commonest field
+> type at 165 of 1976 — defaults to `UseOwner`.
+>
+> `tests/jsontest` covers it: the ordering, the element key set, per-action params against
+> the catalogue's own field list, the `UseOwner` default, absent-not-invented, and that
+> **all 354 build valid JSON naming their type**.
 
 > **This is where the deferred descriptor overlay becomes load-bearing.** Phase 4 of the FSM
 > authoring rework left ordering, grouping, Advanced sections and paraphrased tooltips

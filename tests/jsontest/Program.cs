@@ -274,8 +274,93 @@ static class Program
         }
 
         Console.WriteLine();
+        Console.WriteLine("=== ACTION CATALOGUE ===");
+        {
+            var cat = Path.Combine(unity, "Packages", "com.cecilarmitais.blueprince-roomtools",
+                                   "Editor", "FsmCatalogue", "fsm-catalogue.json");
+            string err;
+            var ok = File.Exists(cat) && BpFsmActions.Load(File.ReadAllText(cat), out err);
+            err = null;
+            Expect("catalogue loads", ok, "");
+
+            if (ok)
+            {
+                Expect("354 action types", BpFsmActions.All.Count == 354,
+                       BpFsmActions.All.Count.ToString());
+
+                // Ordering is the point of using `uses` at all: alphabetical would bury
+                // SendEvent and Wait under one-offs.
+                var sorted = true;
+                for (var i = 1; i < BpFsmActions.All.Count; i++)
+                    if (BpFsmActions.All[i - 1].Uses < BpFsmActions.All[i].Uses) sorted = false;
+                Expect("ordered by measured use", sorted, "");
+                Expect("most-used first is SendEvent",
+                       BpFsmActions.All[0].ShortName == "SendEvent",
+                       BpFsmActions.All[0].ShortName);
+
+                // A well-understood action: every field present, each an editable value.
+                ActionShape("HutongGames.PlayMaker.Actions.SendEvent",
+                            "eventTarget,sendEvent,delay,everyFrame");
+                ActionShape("HutongGames.PlayMaker.Actions.Wait",
+                            "time,finishEvent,realTime");
+
+                // The commonest field type in the catalogue defaults to the owner.
+                {
+                    var raw = BpFsmActions.Build("HutongGames.PlayMaker.Actions.SetLayer");
+                    string e;
+                    var r = BpJson.Parse(raw, out e);
+                    var go = r == null ? null : r.Get("params").Get("gameObject");
+                    var opt = go == null ? null : go.Get("ownerOption");
+                    Expect("FsmOwnerDefault defaults to UseOwner",
+                           opt != null && BpJson.Unquote(opt.Raw(raw)) == "UseOwner", e ?? "missing");
+                }
+
+                // And a nested structure is written absent rather than guessed - the
+                // importer then leaves whatever the action constructed for itself.
+                {
+                    var raw = BpFsmActions.Build("HutongGames.PlayMaker.Actions.SendEvent");
+                    string e;
+                    var r = BpJson.Parse(raw, out e);
+                    var t = r.Get("params").Get("eventTarget");
+                    Expect("FsmEventTarget is absent, not invented",
+                           t != null && t.Get("absent") != null, "");
+                }
+
+                // Every one of the 354 must at least build valid JSON naming its type.
+                var bad = 0;
+                foreach (var t in BpFsmActions.All)
+                {
+                    var raw = BpFsmActions.Build(t.FullName);
+                    string e;
+                    var r = BpJson.Parse(raw, out e);
+                    if (r == null || r.Get("type") == null ||
+                        BpJson.Unquote(r.Get("type").Raw(raw)) != t.FullName) bad++;
+                }
+                Expect("all 354 build valid JSON naming their type", bad == 0, bad + " bad");
+            }
+        }
+
+        Console.WriteLine();
         Console.WriteLine(fail == 0 ? "ALL PASS" : $"{fail} FAILURE(S)");
         Environment.Exit(fail == 0 ? 0 : 1);
+    }
+
+    /// An action's params, in catalogue order, and that the element parses.
+    static void ActionShape(string fullName, string expectedParams)
+    {
+        var raw = BpFsmActions.Build(fullName);
+        string err;
+        var r = BpJson.Parse(raw, out err);
+        if (r == null) { Bad($"{fullName} does not parse - {err}"); return; }
+
+        var top = string.Join(",", r.Keys.ToArray());
+        Expect(fullName.Substring(fullName.LastIndexOf('.') + 1) + " element keys",
+               top == "type,enabled,params", $"got {top}");
+
+        var pars = r.Get("params");
+        var got = pars == null || pars.Keys == null ? "" : string.Join(",", pars.Keys.ToArray());
+        Expect(fullName.Substring(fullName.LastIndexOf('.') + 1) + " params",
+               got == expectedParams, $"got {got}");
     }
 
     /// A template's key set, in order, against what FsmExport writes.
