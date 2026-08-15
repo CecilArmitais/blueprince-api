@@ -20,13 +20,9 @@ namespace BluePrinceAPI.FsmTools
         /// <summary>
         /// A new, empty, valid FSM on a host object.
         ///
-        /// EMPTY ARRAYS, NOT NULL, throughout: assigning PlayMakerFSM.Fsm always runs
-        /// Fsm.Init, which dereferences states, events, globalTransitions and
-        /// variables. A null there is an NRE inside il2cpp at attach time.
-        ///
-        /// Prefer an INACTIVE host. Init runs on assignment regardless of active
-        /// state, but a machine on an active host can start on the next frame - so
-        /// building on something live races the very edits you are about to make.
+        /// PREFER AN INACTIVE HOST. The FSM initialises either way, but one on an
+        /// active host can start on the next frame — which races the very edits you
+        /// are about to make.
         /// </summary>
         public static PlayMakerFSM Create(GameObject host, string fsmName, string startStateName = null)
         {
@@ -137,17 +133,12 @@ namespace BluePrinceAPI.FsmTools
         // ── DESTROY ──────────────────────────────────────────────────────────
 
         /// <summary>
-        /// Tear down an FSM component.
+        /// Tear down an FSM component. Stops a running machine and clears anything
+        /// queued against it first, so a delayed event cannot fire into a destroyed
+        /// object.
         ///
-        /// Stops a running machine and clears anything queued against it BEFORE the
-        /// component goes away, so a delayed event cannot fire into a destroyed
-        /// object. PlayMakerFSM's own OnDestroy does the rest.
-        ///
-        /// Refuses an FSM using PlayMaker's sub-FSM machinery. Zero of the 12047 live
-        /// FSMs in this game use it, so this path is untested rather than merely
-        /// unlikely - and quietly destroying a parent whose children we have never
-        /// reasoned about is exactly the kind of "probably fine" that costs a day.
-        /// Nothing is destroyed when it refuses.
+        /// REFUSES an FSM using PlayMaker's sub-FSM machinery, and destroys nothing
+        /// when it does. No FSM in this game uses it, so that path is untested.
         /// </summary>
         public static FsmEditResult Destroy(PlayMakerFSM component, bool immediate = true)
         {

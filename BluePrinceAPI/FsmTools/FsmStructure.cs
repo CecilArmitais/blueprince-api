@@ -417,13 +417,8 @@ namespace BluePrinceAPI.FsmTools
 
         /// <summary>
         /// Add a variable, routing it to whichever typed array matches its type.
-        ///
-        /// Dispatch is by REFLECTION over FsmVariables' own array properties rather
-        /// than a fifteen-case switch. That is not cleverness for its own sake: the
-        /// switch would silently not cover a type it had not been taught, and
-        /// "variable added, cannot be found" is the failure that costs an afternoon.
-        /// Reflection covers every array PlayMaker declares, including any this code
-        /// has never heard of.
+        /// Every variable type PlayMaker declares is covered, including ones this code
+        /// does not know by name.
         /// </summary>
         public static FsmEditResult AddVariable(Fsm fsm, NamedVariable variable)
         {

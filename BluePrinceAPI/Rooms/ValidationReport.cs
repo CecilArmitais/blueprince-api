@@ -9,23 +9,19 @@ namespace BluePrinceAPI
     {
         /// <summary>Worth knowing, changes nothing.</summary>
         Info,
-        /// <summary>Room will probably work, but something is inconsistent or
-        /// rests on an inferred rather than tested claim.</summary>
+        /// <summary>The room will probably work, but something is inconsistent or rests
+        /// on an inferred rather than tested claim. Worth reading before shipping.</summary>
         Warning,
-        /// <summary>Room will not work. Registration is refused.</summary>
+        /// <summary>The room will not work, and registration is refused.</summary>
         Error,
     }
 
     /// <summary>
     /// One problem found in a <see cref="RoomDefinition"/>.
     ///
-    /// <see cref="Symptom"/> is the point of this whole type. Every failure mode
-    /// in the drafting system is silent — across the entire investigation the
-    /// game produced zero diagnostic exceptions for a functional break. A
-    /// validator that says "RotatorTarget is null" is only half useful; one that
-    /// also says "the game will softlock when you open a draft while standing in
-    /// this room, and nothing will be logged" is what saves the day of play it
-    /// would otherwise take to work that out.
+    /// Read <see cref="Symptom"/> as well as <see cref="Message"/>: it says what you
+    /// would actually observe in game if you shipped anyway, which for this system is
+    /// usually nothing at all until a day of play has gone by.
     /// </summary>
     public sealed class ValidationFinding
     {
@@ -58,8 +54,16 @@ namespace BluePrinceAPI
     }
 
     /// <summary>
-    /// The result of a side-effect-free check of a room definition against the
-    /// live scene. Nothing is created, registered or modified by producing one.
+    /// What <see cref="RoomApi.Validate"/> found. Nothing is created, registered or
+    /// modified by producing one.
+    ///
+    /// Check <see cref="IsValid"/>, and call <see cref="LogTo"/> to print the detail —
+    /// registration refuses anything that is not valid, so a room failing here would
+    /// have failed silently in game.
+    ///
+    /// A report produced outside a gameplay scene carries a SCENE_CHECKS_SKIPPED
+    /// finding: the rotator, pool and name-collision checks need live objects and did
+    /// not run.
     /// </summary>
     public sealed class ValidationReport
     {

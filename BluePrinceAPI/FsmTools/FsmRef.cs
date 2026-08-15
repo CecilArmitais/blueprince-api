@@ -206,15 +206,12 @@ namespace BluePrinceAPI.FsmTools
         /// <summary>
         /// Turn an encoded reference back into an object.
         ///
-        /// Reports WHY it failed rather than returning a bare null, because null is
-        /// also a legitimate encoded value ("this field is unset") and the two must
-        /// not be confused. An importer that cannot tell "deliberately empty" from
-        /// "could not find it" will happily build a broken FSM and call it a success.
+        /// Reports WHY it failed rather than returning a bare null — null is itself a
+        /// legitimate encoded value meaning "this field is unset", and confusing the
+        /// two builds a broken FSM that reports success.
         ///
         /// Dispatches on the scheme prefix rather than trying each interpretation in
-        /// turn: guessing would let a scene path accidentally match an asset name and
-        /// resolve to the wrong object, which is the failure the prefixes exist to
-        /// prevent.
+        /// turn, so a path can never accidentally resolve to the wrong population.
         /// </summary>
         public static bool TryResolve(string encoded, Transform owner,
                                       out Object result, out string problem)

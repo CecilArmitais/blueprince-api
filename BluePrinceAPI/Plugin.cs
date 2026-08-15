@@ -8,17 +8,11 @@ using UnityEngine.SceneManagement;
 namespace BluePrinceAPI
 {
     /// <summary>
-    /// BepInEx entry point, and the two things the API needs from the host: a
-    /// scene-load hook and a per-frame tick.
+    /// BepInEx entry point. Installs a scene-load hook and a per-frame tick, and
+    /// touches no game state until a room is registered.
     ///
-    /// Neither is optional and neither is a nicety. Everything a custom room needs
-    /// beyond its prefab lives under __SYSTEM and is destroyed with the scene, so
-    /// registration has to be redone on every load including every day transition -
-    /// that is the hook. And <c>sceneLoaded</c> fires before the game's draft system
-    /// exists, so the hook alone can only ever observe "not ready" - that is the tick.
-    /// <see cref="ScenePump"/> below carries the rest of that reasoning.
-    ///
-    /// No game state is touched until a room is registered.
+    /// Consumers do not use this type directly — declare a dependency on
+    /// <see cref="PluginInfo.Guid"/> and check <see cref="IsLoaded"/>.
     /// </summary>
     [BepInPlugin(PluginInfo.Guid, PluginInfo.Name, PluginInfo.Version)]
     public sealed class Plugin : BasePlugin
@@ -26,14 +20,11 @@ namespace BluePrinceAPI
         internal static Plugin Instance { get; private set; }
 
         /// <summary>
-        /// True once <see cref="Load"/> has run to completion.
+        /// True once the API has finished loading.
         ///
-        /// Public because a dependent mod has no other way to tell. Combined
-        /// with <c>[BepInDependency]</c> this should always be true by the time
-        /// a consumer's Load() runs — but a consumer that wants to *verify*
-        /// that, rather than assume it, needs something public to read.
-        /// <see cref="Instance"/> stays internal deliberately: consumers get a
-        /// readiness signal, not a handle on our internals.
+        /// With <c>[BepInDependency]</c> on <see cref="PluginInfo.Guid"/> this is
+        /// already true by the time your Load() runs; read it if you would rather
+        /// verify that than assume it.
         /// </summary>
         public static bool IsLoaded { get; private set; }
 

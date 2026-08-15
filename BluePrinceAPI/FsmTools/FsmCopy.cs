@@ -20,17 +20,13 @@ namespace BluePrinceAPI.FsmTools
         // ── COPY ACROSS FSMs ─────────────────────────────────────────────────
 
         /// <summary>
-        /// Deep-copy a state into another FSM.
+        /// Deep-copy a state into another FSM, re-parenting the copy and all its
+        /// actions onto the target — PlayMaker's own copy constructor leaves them
+        /// pointing at the source.
         ///
-        /// Re-parents the copy (its Fsm, and every action's State/Fsm/Owner), because
-        /// the copy constructor leaves all of them pointing at the source. An action
-        /// whose Owner is another room's GameObject is the kind of cross-wiring that
-        /// works in testing and fails in a way nobody can trace.
-        ///
-        /// Refuses by default when the copy's transitions name states the TARGET does
-        /// not have - a transition that resolves in the source and dangles in the
-        /// destination is silent, and copying states one at a time makes it common.
-        /// Copy the whole set, or pass Force and fix the targets afterwards.
+        /// REFUSES by default when the copy's transitions name states the target does
+        /// not have, which copying states one at a time makes common. Use
+        /// <see cref="CopyAllStates"/>, or pass Force and fix the targets afterwards.
         /// </summary>
         public static FsmEditResult CopyState(Fsm target, FsmState source, string newName = null,
                                               FsmIntegrityPolicy policy = FsmIntegrityPolicy.Refuse)

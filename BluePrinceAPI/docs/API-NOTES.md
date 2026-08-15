@@ -408,6 +408,17 @@ would be wrong. Lookups are cached including misses.
 
 ---
 
+## `ValidationFinding.Symptom` — why findings carry two strings
+
+`Symptom` is the point of the type. Every failure mode in the drafting system is silent —
+across the entire investigation the game produced **zero** diagnostic exceptions for a
+functional break. A validator that says *"RotatorTarget is null"* is only half useful; one that
+also says *"the game will softlock when you open a draft while standing in this room, and
+nothing will be logged"* is what saves the day of play it would otherwise take to work that
+out.
+
+---
+
 ## `RoomApi`
 
 ### `DraftSystemReady` — why the API hands you a plain `Action<string>`
