@@ -313,11 +313,25 @@ static class Program
                     if (string.IsNullOrEmpty(t.Category)) { noCat++; continue; }
                     cats.Add(t.Category.Split('/')[0].Trim());
                 }
-                Expect("74 top-level categories", cats.Count == 74, cats.Count.ToString());
-                Expect("15 uncategorised", noCat == 15, noCat.ToString());
+                Expect("75 top-level categories", cats.Count == 75, cats.Count.ToString());
+                Expect("nothing uncategorised", noCat == 0, noCat.ToString());
                 Expect("categories keep PlayMaker's own nesting",
                        cats.Contains("ArrayMaker") && cats.Contains("Transform")
                        && cats.Contains("Debug"), "");
+
+                // category-overrides.json is hand-authored and a re-harvest cannot see
+                // it, so a derive that forgot to apply it would look completely normal:
+                // 15 actions would quietly rejoin an Uncategorized bucket. `Gamepad`
+                // exists ONLY through an override, which makes it the canary.
+                Expect("overrides applied - Gamepad exists", cats.Contains("Gamepad"), "");
+                var gamepad = 0; var bp = 0;
+                foreach (var t in BpFsmActions.All)
+                {
+                    if (t.Category == "Gamepad") gamepad++;
+                    if (t.Category == "BluePrince") bp++;
+                }
+                Expect("6 Gamepad actions", gamepad == 6, gamepad.ToString());
+                Expect("BluePrince holds 8 BP_* plus 5 overridden", bp == 13, bp.ToString());
 
                 // Deprecated types stay pickable when the game already uses them: a
                 // document containing one must not become uneditable.
