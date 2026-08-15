@@ -607,6 +607,12 @@ not be entangled with anything else.
 **`FsmDefinition` and `ArrayListDefinition` stay in `BluePrinceAPI`** — they are
 `Fsm`-prefixed but they are manifest records, not toolkit. Four call sites gain a `using`.
 
+> **The folder is renamed `Fsm/` → `FsmTools/` to match** — beyond what this plan
+> originally said, and done because leaving a folder whose name disagrees with the
+> namespace inside it is the same small incoherence this pass exists to remove. Pure
+> renames; git tracks them as such. References to `Fsm/` elsewhere in this section
+> describe the state before the move and are left alone.
+
 > **No churn for logging, and this retires the old objection.** `FsmCommit` and `FsmGuard`
 > log through `BluePrinceAPI.Plugin`. From `BluePrinceAPI.FsmTools`, unqualified `Plugin`
 > resolves by walking up the enclosing namespace, so nothing changes — and the coupling
