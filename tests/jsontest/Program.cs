@@ -285,8 +285,47 @@ static class Program
 
             if (ok)
             {
-                Expect("354 action types", BpFsmActions.All.Count == 354,
+                Expect("1749 action types", BpFsmActions.All.Count == 1749,
                        BpFsmActions.All.Count.ToString());
+
+                // THE ASSERTION THAT WOULD HAVE CAUGHT THE OLD BUG. The catalogue used
+                // to derive its type list by walking the game's FSMs, so nothing sat at
+                // zero and 80% of the library was unpickable. A count alone cannot see
+                // that; the shape of the `uses` distribution can.
+                var zero = 0; var used = 0;
+                foreach (var t in BpFsmActions.All) { if (t.Uses == 0) zero++; else used++; }
+                Expect("assembly-derived, not usage-derived", zero > 0,
+                       "every type has uses>0 - the catalogue is a usage census again");
+                Expect("354 of them are used in-game", used == 354, used.ToString());
+
+                // Debug actions are the concrete case: a shipped game has none, and they
+                // are the first thing an author reaches for when an FSM will not fire.
+                var hasDebugVar = false;
+                foreach (var t in BpFsmActions.All)
+                    if (t.FullName == "HutongGames.PlayMaker.Actions.DebugFsmVariable")
+                        hasDebugVar = true;
+                Expect("DebugFsmVariable is pickable despite zero uses", hasDebugVar, "");
+
+                // Category is what the picker groups by, so a regression there is silent.
+                var cats = new HashSet<string>(); var noCat = 0;
+                foreach (var t in BpFsmActions.All)
+                {
+                    if (string.IsNullOrEmpty(t.Category)) { noCat++; continue; }
+                    cats.Add(t.Category.Split('/')[0].Trim());
+                }
+                Expect("74 top-level categories", cats.Count == 74, cats.Count.ToString());
+                Expect("15 uncategorised", noCat == 15, noCat.ToString());
+                Expect("categories keep PlayMaker's own nesting",
+                       cats.Contains("ArrayMaker") && cats.Contains("Transform")
+                       && cats.Contains("Debug"), "");
+
+                // Deprecated types stay pickable when the game already uses them: a
+                // document containing one must not become uneditable.
+                var obs = 0; var obsUsed = 0;
+                foreach (var t in BpFsmActions.All)
+                    if (t.Obsolete) { obs++; if (t.Uses > 0) obsUsed++; }
+                Expect("23 obsolete, 2 of them in use", obs == 23 && obsUsed == 2,
+                       obs + "/" + obsUsed);
 
                 // Ordering is the point of using `uses` at all: alphabetical would bury
                 // SendEvent and Wait under one-offs.
@@ -326,7 +365,7 @@ static class Program
                            t != null && t.Get("absent") != null, "");
                 }
 
-                // Every one of the 354 must at least build valid JSON naming its type.
+                // Every one must at least build valid JSON naming its type.
                 var bad = 0;
                 foreach (var t in BpFsmActions.All)
                 {
@@ -336,7 +375,7 @@ static class Program
                     if (r == null || r.Get("type") == null ||
                         BpJson.Unquote(r.Get("type").Raw(raw)) != t.FullName) bad++;
                 }
-                Expect("all 354 build valid JSON naming their type", bad == 0, bad + " bad");
+                Expect("all 1749 build valid JSON naming their type", bad == 0, bad + " bad");
             }
         }
 
