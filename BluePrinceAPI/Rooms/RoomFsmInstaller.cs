@@ -78,13 +78,22 @@ namespace BluePrinceAPI
             var wantProxies = def.ArrayLists != null && def.ArrayLists.Count > 0;
             if (!wantFsms && !wantProxies) return true;   // the ordinary room
 
+            // COLLECTED, THEN REPORTED - both halves, through Refuse.
+            //
+            // The proxy path used to log each failure from wherever it happened and the
+            // FSM path only half-collected, so a room author got two message formats for
+            // the same class of mistake and this method could not say WHAT had failed,
+            // only that something had. Every message still reads as it did; what changed
+            // is its destination and its prefix.
+            var problems = new List<string>();
+
             // ── proxies ──────────────────────────────────────────────────────
             if (wantProxies)
                 for (var i = 0; i < def.ArrayLists.Count; i++)
                 {
                     if (IsExternal(def.ArrayLists[i].Target) != externalPass) continue;
-                    if (!InstallProxy(prefab, def, def.ArrayLists[i], i))
-                        return false;
+                    if (!InstallProxy(prefab, def, def.ArrayLists[i], i, problems))
+                        return Refuse(def, "a proxy document was refused.", problems);
                 }
 
             if (!wantFsms) return true;
@@ -101,9 +110,8 @@ namespace BluePrinceAPI
                 var spec = def.Fsms[i];
                 if (spec == null || string.IsNullOrWhiteSpace(spec.Document))
                 {
-                    Plugin.Logger?.LogError(
-                        $"room '{def.Id}': fsms[{i}] has no document name.");
-                    return false;
+                    problems.Add($"[fsms[{i}]] has no document name.");
+                    return Refuse(def, "an FSM document was refused.", problems);
                 }
 
                 if (IsExternal(spec.Target) != externalPass) continue;
@@ -111,18 +119,17 @@ namespace BluePrinceAPI
                 var host = Resolve(prefab, spec.Target, out var why);
                 if (host == null)
                 {
-                    Plugin.Logger?.LogError(
-                        $"room '{def.Id}': fsms[{i}] ('{spec.Document}') target '{spec.Target}' - {why}");
-                    return false;
+                    problems.Add($"[{spec.Document}] target '{spec.Target}' - {why}");
+                    return Refuse(def, "an FSM document was refused.", problems);
                 }
 
                 var json = BundleLoader.FindText(spec.Document, def.SourceBundle);
                 if (string.IsNullOrEmpty(json))
                 {
-                    Plugin.Logger?.LogError(
-                        $"room '{def.Id}': fsms[{i}] names TextAsset '{spec.Document}', which is not " +
-                        $"in the bundle. Available: [{string.Join(", ", BundleLoader.TextAssetNames())}]");
-                    return false;
+                    problems.Add(
+                        $"[{spec.Document}] names a TextAsset that is not in the bundle. " +
+                        $"Available: [{string.Join(", ", BundleLoader.TextAssetNames())}]");
+                    return Refuse(def, "an FSM document was refused.", problems);
                 }
 
                 // AN EXTERNAL HOST IS NOT OURS, so installing onto it has to be idempotent.
@@ -150,13 +157,10 @@ namespace BluePrinceAPI
             var batch = FsmImport.FromJsonBatch(items);
             if (!batch.Ok)
             {
-                Plugin.Logger?.LogError(
-                    $"room '{def.Id}': {items.Count} FSM document(s) refused - {batch}");
                 for (var i = 0; i < batch.Results.Count; i++)
                     for (var k = 0; k < batch.Results[i].Problems.Count; k++)
-                        Plugin.Logger?.LogError(
-                            $"   [{itemNames[i]}] {batch.Results[i].Problems[k]}");
-                return false;
+                        problems.Add($"[{itemNames[i]}] {batch.Results[i].Problems[k]}");
+                return Refuse(def, $"{items.Count} FSM document(s) refused - {batch}", problems);
             }
 
             // Notes are things the importer CHANGED. Never silent, never fatal.
@@ -170,32 +174,45 @@ namespace BluePrinceAPI
             return true;
         }
 
+        /// <summary>
+        /// The ONE place this installer reports a refusal, for either half.
+        ///
+        /// A headline naming the room, then one indented line per problem, each already
+        /// carrying its own `[document]` label. The label is what makes a failure
+        /// attributable: a room can ship a dozen documents and "something did not
+        /// install" sends the author through all of them.
+        /// </summary>
+        private static bool Refuse(RoomDefinition def, string headline, List<string> problems)
+        {
+            Plugin.Logger?.LogError($"room '{def.Id}': {headline}");
+            for (var k = 0; k < problems.Count; k++)
+                Plugin.Logger?.LogError($"   {problems[k]}");
+            return false;
+        }
+
         // ── proxies ──────────────────────────────────────────────────────────
 
         private static bool InstallProxy(GameObject prefab, RoomDefinition def,
-                                         ArrayListDefinition spec, int index)
+                                         ArrayListDefinition spec, int index,
+                                         List<string> problems)
         {
             if (spec == null || string.IsNullOrWhiteSpace(spec.Document))
             {
-                Plugin.Logger?.LogError($"room '{def.Id}': arrayLists[{index}] has no document name.");
+                problems.Add($"[arrayLists[{index}]] has no document name.");
                 return false;
             }
 
             var host = Resolve(prefab, spec.Target, out var why);
             if (host == null)
             {
-                Plugin.Logger?.LogError(
-                    $"room '{def.Id}': arrayLists[{index}] ('{spec.Document}') target " +
-                    $"'{spec.Target}' - {why}");
+                problems.Add($"[{spec.Document}] target '{spec.Target}' - {why}");
                 return false;
             }
 
             var json = BundleLoader.FindText(spec.Document, def.SourceBundle);
             if (string.IsNullOrEmpty(json))
             {
-                Plugin.Logger?.LogError(
-                    $"room '{def.Id}': arrayLists[{index}] names TextAsset '{spec.Document}', " +
-                    $"which is not in the bundle.");
+                problems.Add($"[{spec.Document}] names a TextAsset that is not in the bundle.");
                 return false;
             }
 
@@ -203,8 +220,7 @@ namespace BluePrinceAPI
             try { doc = JsonDocument.Parse(json); }
             catch (System.Exception e)
             {
-                Plugin.Logger?.LogError(
-                    $"room '{def.Id}': '{spec.Document}' is not valid JSON - {e.Message}");
+                problems.Add($"[{spec.Document}] is not valid JSON - {e.Message}");
                 return false;
             }
 
@@ -214,9 +230,9 @@ namespace BluePrinceAPI
                 var referenceName = Text(root, "referenceName");
                 if (string.IsNullOrWhiteSpace(referenceName))
                 {
-                    Plugin.Logger?.LogError(
-                        $"room '{def.Id}': '{spec.Document}' has no referenceName. FSMs address a " +
-                        "proxy by that name, so one without it can never be found.");
+                    problems.Add(
+                        $"[{spec.Document}] has no referenceName. FSMs address a proxy by that " +
+                        "name, so one without it can never be found.");
                     return false;
                 }
 
@@ -224,8 +240,8 @@ namespace BluePrinceAPI
                 PlayMakerArrayListProxy.VariableEnum kind;
                 if (!System.Enum.TryParse(typeName, false, out kind))
                 {
-                    Plugin.Logger?.LogError(
-                        $"room '{def.Id}': '{spec.Document}' asks for preFillType '{typeName}', " +
+                    problems.Add(
+                        $"[{spec.Document}] asks for preFillType '{typeName}', " +
                         "which is not one of ArrayMaker's fifteen. Note that `Object` and `Key` " +
                         "have prefill FIELDS but no enum member, so they cannot be selected at " +
                         "all - measured on this build.");
@@ -244,7 +260,7 @@ namespace BluePrinceAPI
                 proxy.preFillType = kind;
 
                 var count = 0;
-                if (!Fill(proxy, kind, root, host, def, spec.Document, out count)) return false;
+                if (!Fill(proxy, kind, root, host, spec.Document, problems, out count)) return false;
                 proxy.preFillCount = count;
 
                 Plugin.Logger?.LogInfo(
@@ -296,7 +312,7 @@ namespace BluePrinceAPI
         private static bool Fill(PlayMakerArrayListProxy proxy,
                                  PlayMakerArrayListProxy.VariableEnum kind,
                                  JsonElement root, GameObject host,
-                                 RoomDefinition def, string document, out int count)
+                                 string document, List<string> problems, out int count)
         {
             count = 0;
 
@@ -305,7 +321,7 @@ namespace BluePrinceAPI
                 && itemsEl.ValueKind == JsonValueKind.Array)
                 foreach (var item in itemsEl.EnumerateArray()) items.Add(item);
 
-            var where = $"room '{def.Id}': '{document}'";
+            var where = $"[{document}]";
 
             switch (kind)
             {
@@ -315,7 +331,7 @@ namespace BluePrinceAPI
                     var list = new Il2CppSystem.Collections.Generic.List<GameObject>();
                     for (var i = 0; i < items.Count; i++)
                     {
-                        if (!Reference(items[i], i, host, where, out var o)) return false;
+                        if (!Reference(items[i], i, host, where, problems, out var o)) return false;
                         list.Add(o == null ? null : o.TryCast<GameObject>());
                     }
                     proxy.preFillGameObjectList = list;
@@ -326,7 +342,7 @@ namespace BluePrinceAPI
                     var list = new Il2CppSystem.Collections.Generic.List<Material>();
                     for (var i = 0; i < items.Count; i++)
                     {
-                        if (!Reference(items[i], i, host, where, out var o)) return false;
+                        if (!Reference(items[i], i, host, where, problems, out var o)) return false;
                         list.Add(o == null ? null : o.TryCast<Material>());
                     }
                     proxy.preFillMaterialList = list;
@@ -340,7 +356,7 @@ namespace BluePrinceAPI
                     var list = new Il2CppSystem.Collections.Generic.List<Texture2D>();
                     for (var i = 0; i < items.Count; i++)
                     {
-                        if (!Reference(items[i], i, host, where, out var o)) return false;
+                        if (!Reference(items[i], i, host, where, problems, out var o)) return false;
                         list.Add(o == null ? null : o.TryCast<Texture2D>());
                     }
                     proxy.preFillTextureList = list;
@@ -351,7 +367,7 @@ namespace BluePrinceAPI
                     var list = new Il2CppSystem.Collections.Generic.List<AudioClip>();
                     for (var i = 0; i < items.Count; i++)
                     {
-                        if (!Reference(items[i], i, host, where, out var o)) return false;
+                        if (!Reference(items[i], i, host, where, problems, out var o)) return false;
                         list.Add(o == null ? null : o.TryCast<AudioClip>());
                     }
                     proxy.preFillAudioClipList = list;
@@ -362,7 +378,7 @@ namespace BluePrinceAPI
                     var list = new Il2CppSystem.Collections.Generic.List<Sprite>();
                     for (var i = 0; i < items.Count; i++)
                     {
-                        if (!Reference(items[i], i, host, where, out var o)) return false;
+                        if (!Reference(items[i], i, host, where, problems, out var o)) return false;
                         list.Add(o == null ? null : o.TryCast<Sprite>());
                     }
                     proxy.preFillSpriteList = list;
@@ -375,7 +391,7 @@ namespace BluePrinceAPI
                     var list = new Il2CppSystem.Collections.Generic.List<string>();
                     for (var i = 0; i < items.Count; i++)
                     {
-                        if (!Value(items[i], i, where, out var v)) return false;
+                        if (!Value(items[i], i, where, problems, out var v)) return false;
                         list.Add(v.ValueKind == JsonValueKind.Null ? null : v.GetString());
                     }
                     proxy.preFillStringList = list;
@@ -386,7 +402,7 @@ namespace BluePrinceAPI
                     var list = new Il2CppSystem.Collections.Generic.List<int>();
                     for (var i = 0; i < items.Count; i++)
                     {
-                        if (!Number(items[i], i, where, 1, out var n)) return false;
+                        if (!Number(items[i], i, where, 1, problems, out var n)) return false;
                         list.Add((int)n[0]);
                     }
                     proxy.preFillIntList = list;
@@ -397,7 +413,7 @@ namespace BluePrinceAPI
                     var list = new Il2CppSystem.Collections.Generic.List<byte>();
                     for (var i = 0; i < items.Count; i++)
                     {
-                        if (!Number(items[i], i, where, 1, out var n)) return false;
+                        if (!Number(items[i], i, where, 1, problems, out var n)) return false;
                         list.Add((byte)n[0]);
                     }
                     proxy.preFillByteList = list;
@@ -408,7 +424,7 @@ namespace BluePrinceAPI
                     var list = new Il2CppSystem.Collections.Generic.List<float>();
                     for (var i = 0; i < items.Count; i++)
                     {
-                        if (!Number(items[i], i, where, 1, out var n)) return false;
+                        if (!Number(items[i], i, where, 1, problems, out var n)) return false;
                         list.Add(n[0]);
                     }
                     proxy.preFillFloatList = list;
@@ -419,10 +435,10 @@ namespace BluePrinceAPI
                     var list = new Il2CppSystem.Collections.Generic.List<bool>();
                     for (var i = 0; i < items.Count; i++)
                     {
-                        if (!Value(items[i], i, where, out var v)) return false;
+                        if (!Value(items[i], i, where, problems, out var v)) return false;
                         if (v.ValueKind != JsonValueKind.True && v.ValueKind != JsonValueKind.False)
                         {
-                            Plugin.Logger?.LogError($"{where} items[{i}] must be true or false.");
+                            problems.Add($"{where} items[{i}] must be true or false.");
                             return false;
                         }
                         list.Add(v.GetBoolean());
@@ -435,7 +451,7 @@ namespace BluePrinceAPI
                     var list = new Il2CppSystem.Collections.Generic.List<Vector2>();
                     for (var i = 0; i < items.Count; i++)
                     {
-                        if (!Number(items[i], i, where, 2, out var n)) return false;
+                        if (!Number(items[i], i, where, 2, problems, out var n)) return false;
                         list.Add(new Vector2(n[0], n[1]));
                     }
                     proxy.preFillVector2List = list;
@@ -446,7 +462,7 @@ namespace BluePrinceAPI
                     var list = new Il2CppSystem.Collections.Generic.List<Vector3>();
                     for (var i = 0; i < items.Count; i++)
                     {
-                        if (!Number(items[i], i, where, 3, out var n)) return false;
+                        if (!Number(items[i], i, where, 3, problems, out var n)) return false;
                         list.Add(new Vector3(n[0], n[1], n[2]));
                     }
                     proxy.preFillVector3List = list;
@@ -457,7 +473,7 @@ namespace BluePrinceAPI
                     var list = new Il2CppSystem.Collections.Generic.List<Quaternion>();
                     for (var i = 0; i < items.Count; i++)
                     {
-                        if (!Number(items[i], i, where, 4, out var n)) return false;
+                        if (!Number(items[i], i, where, 4, problems, out var n)) return false;
                         list.Add(new Quaternion(n[0], n[1], n[2], n[3]));
                     }
                     proxy.preFillQuaternionList = list;
@@ -468,7 +484,7 @@ namespace BluePrinceAPI
                     var list = new Il2CppSystem.Collections.Generic.List<Rect>();
                     for (var i = 0; i < items.Count; i++)
                     {
-                        if (!Number(items[i], i, where, 4, out var n)) return false;
+                        if (!Number(items[i], i, where, 4, problems, out var n)) return false;
                         list.Add(new Rect(n[0], n[1], n[2], n[3]));
                     }
                     proxy.preFillRectList = list;
@@ -479,7 +495,7 @@ namespace BluePrinceAPI
                     var list = new Il2CppSystem.Collections.Generic.List<Color>();
                     for (var i = 0; i < items.Count; i++)
                     {
-                        if (!Number(items[i], i, where, 4, out var n)) return false;
+                        if (!Number(items[i], i, where, 4, problems, out var n)) return false;
                         list.Add(new Color(n[0], n[1], n[2], n[3]));
                     }
                     proxy.preFillColorList = list;
@@ -487,7 +503,7 @@ namespace BluePrinceAPI
                 }
 
                 default:
-                    Plugin.Logger?.LogError(
+                    problems.Add(
                         $"{where} preFillType '{kind}' is not implemented. This is a gap in " +
                         "the loader rather than a bad document.");
                     return false;
@@ -499,14 +515,14 @@ namespace BluePrinceAPI
 
         /// <summary>One `{"ref": "..."}` entry, resolved. Never silently null.</summary>
         private static bool Reference(JsonElement item, int i, GameObject host, string where,
-                                      out Object resolved)
+                                      List<string> problems, out Object resolved)
         {
             resolved = null;
 
             var encoded = Text(item, "ref");
             if (string.IsNullOrEmpty(encoded))
             {
-                Plugin.Logger?.LogError(
+                problems.Add(
                     $"{where} items[{i}] has no 'ref'. This list holds references, so every " +
                     "entry must name what it points at.");
                 return false;
@@ -514,14 +530,15 @@ namespace BluePrinceAPI
 
             if (!FsmRef.TryResolve(encoded, host.transform, out resolved, out var problem))
             {
-                Plugin.Logger?.LogError($"{where} items[{i}] '{encoded}' - {problem}");
+                problems.Add($"{where} items[{i}] '{encoded}' - {problem}");
                 return false;
             }
             return true;
         }
 
         /// <summary>One `{"value": ...}` entry, unwrapped.</summary>
-        private static bool Value(JsonElement item, int i, string where, out JsonElement value)
+        private static bool Value(JsonElement item, int i, string where,
+                                  List<string> problems, out JsonElement value)
         {
             if (item.ValueKind == JsonValueKind.Object && item.TryGetProperty("value", out value))
                 return true;
@@ -532,7 +549,7 @@ namespace BluePrinceAPI
             if (item.ValueKind != JsonValueKind.Object) { value = item; return true; }
 
             value = default;
-            Plugin.Logger?.LogError(
+            problems.Add(
                 $"{where} items[{i}] has no 'value'. This list holds literals, not references.");
             return false;
         }
@@ -542,17 +559,18 @@ namespace BluePrinceAPI
         /// an array otherwise. The count is checked because a short array would otherwise
         /// read as zeros and place something at the origin with no complaint.
         /// </summary>
-        private static bool Number(JsonElement item, int i, string where, int arity, out float[] n)
+        private static bool Number(JsonElement item, int i, string where, int arity,
+                                   List<string> problems, out float[] n)
         {
             n = new float[arity];
 
-            if (!Value(item, i, where, out var v)) return false;
+            if (!Value(item, i, where, problems, out var v)) return false;
 
             if (arity == 1)
             {
                 if (v.ValueKind != JsonValueKind.Number)
                 {
-                    Plugin.Logger?.LogError($"{where} items[{i}] must be a number.");
+                    problems.Add($"{where} items[{i}] must be a number.");
                     return false;
                 }
                 n[0] = (float)v.GetDouble();
@@ -561,7 +579,7 @@ namespace BluePrinceAPI
 
             if (v.ValueKind != JsonValueKind.Array || v.GetArrayLength() != arity)
             {
-                Plugin.Logger?.LogError(
+                problems.Add(
                     $"{where} items[{i}] must be an array of {arity} numbers, in order.");
                 return false;
             }
@@ -571,7 +589,7 @@ namespace BluePrinceAPI
             {
                 if (e.ValueKind != JsonValueKind.Number)
                 {
-                    Plugin.Logger?.LogError($"{where} items[{i}][{k}] must be a number.");
+                    problems.Add($"{where} items[{i}][{k}] must be a number.");
                     return false;
                 }
                 n[k++] = (float)e.GetDouble();
