@@ -631,8 +631,29 @@ not a project split**; the project split keeps its stated trigger, a second Play
 **B3 — one error channel for the two JSON decoders.** `FsmImport` collects into
 `Problems`; `RoomFsmInstaller` logs straight to `Plugin.Logger`.
 
-**B4 — one `AllOk`.** `FsmCopy.AllOk` and `FsmCommit.AllOk` are the same function over
-different list types.
+**B4 — one `AllOk`.** ❌ **NOT DONE — cut on inspection 2026-08-15, third of three.**
+
+The premise was right: `FsmCopy.AllOk(List<FsmEditResult>)` and
+`FsmCommit.AllOk(List<FsmCommitResult>)` are byte-identical bodies over different element
+types. Six duplicated lines.
+
+Merging them needs a shared `IFsmResult { bool Ok { get; } }` implemented by both structs
+plus a home for `AllOk<T>(List<T>) where T : struct, IFsmResult` — **two new public types
+to delete six lines**, in a pass whose whole purpose is a smaller public surface. It also
+moves the helper off the type that produced the list, so a consumer holding a
+`List<FsmEditResult>` from `FsmCopy.CopyAllStates` no longer finds `AllOk` where they
+would look for it.
+
+Both are consumer API, so neither can simply be deleted. Two small conveniences, each
+sitting on the type that hands you the list it consumes, is the better arrangement. The
+duplication is real and is being kept deliberately.
+
+> **Three of Phase B's four riders were cut after reading the code, and the pattern is
+> worth naming.** The result-type merge was lossy, the decoder unification abstracted over
+> two things that only rhyme, and this one traded public surface for line count. Each was
+> written into the plan from a census that could see *shape* — same name, same signature,
+> same body — and not *cost*. A duplication census is a list of candidates, not a list of
+> work.
 
 > **Two items were scoped larger and then cut, both on inspection rather than on cost.**
 >
