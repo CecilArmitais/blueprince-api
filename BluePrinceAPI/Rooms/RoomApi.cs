@@ -300,7 +300,7 @@ namespace BluePrinceAPI
             _pendingBundleSources.Clear();
             _pendingBundleActivate.Clear();
 
-            var defs = RoomDefinitionLoader.FromLoadedBundles();
+            var defs = RoomManifests.FromLoadedBundles();
             var added = 0;
 
             for (var i = 0; i < defs.Count; i++)

@@ -8,7 +8,8 @@ namespace BluePrinceAPI
     /// A tiny, deterministic JSON writer.
     ///
     /// Hand-rolled rather than System.Text.Json for one reason: the acceptance
-    /// criterion for Phase 5 is that export -> import -> export is BYTE-IDENTICAL.
+    /// criterion for the export format is that export -> import -> export is
+    /// BYTE-IDENTICAL.
     /// That needs guaranteed property ordering and guaranteed number formatting, and
     /// a reflection-driven serializer gives neither by contract - it gives whatever
     /// it happens to do this version. Emitting in call order makes ordering the
@@ -19,7 +20,7 @@ namespace BluePrinceAPI
     /// all - the classic silent locale bug, and this project has enough silent
     /// failures without inviting one.
     /// </summary>
-    public sealed class Json
+    internal sealed class Json
     {
         private readonly StringBuilder _sb = new StringBuilder();
         private readonly List<bool> _first = new List<bool>();

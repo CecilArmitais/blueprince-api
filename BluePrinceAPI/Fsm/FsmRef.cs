@@ -26,7 +26,7 @@ namespace BluePrinceAPI
     /// and the format BROKE rather than aliasing - documents carrying it must be
     /// re-exported.
     ///
-    /// Both encoded the same AbsolutePath and differed only in which population the
+    /// Both encoded the same absolute path and differed only in which population the
     /// reader searched, and that split disambiguated NOTHING: 375 root-level transforms,
     /// 375 distinct names, zero collisions. What it did carry was a policy gap - the
     /// scene reader took the first match while the asset reader refused on more than one.
@@ -101,14 +101,14 @@ namespace BluePrinceAPI
             {
                 var pooled = LookupPool(transform);
                 if (pooled != null) return pooled;
-                return "asset:" + AbsolutePath(transform);
+                return "asset:" + TransformPath.Absolute(transform);
             }
 
             if (owner != null && transform.GetInstanceID() == owner.GetInstanceID())
                 return "owner";
 
             // `asset:` FOR SCENE OBJECTS TOO. There used to be a separate `abs:` for
-            // these, and the split bought nothing: both encoded the same AbsolutePath,
+            // these, and the split bought nothing: both encoded the same absolute path,
             // and the only difference was which population the reader searched.
             //
             // Measured before removing it - 375 root-level transforms, 375 distinct
@@ -122,7 +122,7 @@ namespace BluePrinceAPI
             // So one scheme, one finder, one policy. The name that survived is the one
             // that says what it finds rather than how: `asset:` a path, `uobj:` an
             // object with no transform, `pool:` a pool entry.
-            return "asset:" + AbsolutePath(transform);
+            return "asset:" + TransformPath.Absolute(transform);
         }
 
         /// <summary>
@@ -186,20 +186,6 @@ namespace BluePrinceAPI
             return go != null && go.scene.IsValid();
         }
 
-        private static string AbsolutePath(Transform target)
-        {
-            var parts = new List<string>();
-            var node = target;
-            var depth = 0;
-            while (node != null && depth < 32)
-            {
-                parts.Add(node.name);
-                node = node.parent;
-                depth++;
-            }
-            parts.Reverse();
-            return string.Join("/", parts.ToArray());
-        }
 
         /// <summary>
         /// Is this transform a prefab registered with a PathologicalGames pool?
@@ -493,6 +479,16 @@ namespace BluePrinceAPI
         /// <summary>
         /// A type by full name, cached. Tries Type.GetType first, then every loaded
         /// assembly - an il2cpp type is often not in the calling assembly's view.
+        ///
+        /// Plain Type.GetType works for every action type measured, so it is tried
+        /// first; the AppDomain walk is the fallback that also succeeds and costs only
+        /// the first lookup per type. Both were verified against
+        /// HutongGames.PlayMaker.Actions.PmtSpawn, which lives in Assembly-CSharp
+        /// DESPITE its PlayMaker namespace - a reminder that guessing the assembly from
+        /// the namespace would be wrong.
+        ///
+        /// FsmImport carried a second copy of this as `ResolveType`, with its own cache
+        /// and no try around Type.GetType, until 2026-08-15. One resolver, one cache.
         /// </summary>
         public static Il2CppSystem.Type FindType(string fullName)
         {
@@ -545,7 +541,7 @@ namespace BluePrinceAPI
             {
                 var t = all[i];
                 if (t == null || t.name != leaf) continue;    // prefilter
-                if (AbsolutePath(t) != path) continue;        // exact, or nothing
+                if (TransformPath.Absolute(t) != path) continue;        // exact, or nothing
                 hits.Add(t);
             }
             return hits;

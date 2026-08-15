@@ -4,7 +4,7 @@ using UnityEngine;
 namespace BluePrinceAPI
 {
     /// <summary>
-    /// Phase 5: an FSM as JSON, in a form an importer can rebuild from.
+    /// An FSM as JSON, in a form <see cref="FsmImport"/> can rebuild from.
     ///
     /// ── REVERSIBILITY BEATS READABILITY WHERE THEY CONFLICT ───────────────
     ///

@@ -4,7 +4,7 @@ using UnityEngine;
 namespace BluePrinceAPI
 {
     /// <summary>
-    /// Phase 4: creating, cloning and destroying whole FSMs.
+    /// Creating, cloning and destroying whole FSMs.
     ///
     /// ── CLONE IS A BUILT-IN, NOT SOMETHING WE WRITE ───────────────────────
     ///

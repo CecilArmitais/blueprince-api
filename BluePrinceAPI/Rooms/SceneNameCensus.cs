@@ -53,7 +53,19 @@ namespace BluePrinceAPI
             _counts = null;
         }
 
-        /// <summary>How many live scene objects currently carry this name.</summary>
+        /// <summary>
+        /// How many live scene objects currently carry this name.
+        ///
+        /// THIS BACKS THE NAME-COLLISION GATE, and what makes the gate worth its cost
+        /// is what a collision does: PlayMaker resolves objects by name and returns an
+        /// arbitrary first match, so introducing a duplicate gives draft logic a
+        /// coin-flip chance of grabbing the wrong one - a silent wrong-branch stall
+        /// with no log output, which cost a full debugging cycle once already.
+        ///
+        /// SceneRefs used to expose this as `CountSceneObjectsNamed`, a one-line
+        /// pass-through to here; the indirection went in 2026-08-15 and its reasoning
+        /// came with it.
+        /// </summary>
         public static int CountNamed(string name)
         {
             if (string.IsNullOrEmpty(name)) return 0;

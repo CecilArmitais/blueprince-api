@@ -84,7 +84,7 @@ namespace BluePrinceAPI
     }
 
     /// <summary>
-    /// Phase 6: rebuild an FSM from the JSON Phase 5 produced.
+    /// Rebuild an FSM from the JSON <see cref="FsmExport"/> produced.
     ///
     /// ── THE ORDER IS THE WHOLE DESIGN ─────────────────────────────────────
     ///
@@ -799,7 +799,7 @@ namespace BluePrinceAPI
             var typeName = Text(el, "type");
             if (string.IsNullOrEmpty(typeName)) { result.Problems.Add("action with no type"); return null; }
 
-            var type = ResolveType(typeName);
+            var type = FsmRef.FindType(typeName);
             if (type == null) { result.Problems.Add($"unknown action type '{typeName}'"); return null; }
 
             Il2CppSystem.Object made;
@@ -1549,7 +1549,7 @@ namespace BluePrinceAPI
             problem = null;
             if (string.IsNullOrEmpty(valueName)) { problem = "no value given"; return false; }
 
-            var type = ResolveType(enumTypeName);
+            var type = FsmRef.FindType(enumTypeName);
             if (type == null) { problem = $"enum type '{enumTypeName}' not found"; return false; }
 
             try
@@ -1563,37 +1563,6 @@ namespace BluePrinceAPI
                 problem = $"'{valueName}' is not a member of {enumTypeName}: {e.Message}";
                 return false;
             }
-        }
-
-        // ── type resolution ──────────────────────────────────────────────────
-
-        private static readonly Dictionary<string, Il2CppSystem.Type> TypeCache = new();
-
-        /// <summary>
-        /// An il2cpp Type from its full name.
-        ///
-        /// Plain Type.GetType works for every action type measured, so it is tried
-        /// first; the AppDomain walk is the fallback that also succeeds and costs
-        /// only the first lookup per type. Both were verified against
-        /// HutongGames.PlayMaker.Actions.PmtSpawn, which lives in Assembly-CSharp
-        /// despite its PlayMaker namespace - a reminder that guessing the assembly
-        /// from the namespace would be wrong.
-        /// </summary>
-        public static Il2CppSystem.Type ResolveType(string fullName)
-        {
-            if (string.IsNullOrEmpty(fullName)) return null;
-            if (TypeCache.TryGetValue(fullName, out var hit)) return hit;
-
-            var found = Il2CppSystem.Type.GetType(fullName);
-            if (found == null)
-            {
-                var assemblies = Il2CppSystem.AppDomain.CurrentDomain.GetAssemblies();
-                for (var i = 0; i < assemblies.Length && found == null; i++)
-                    if (assemblies[i] != null) found = assemblies[i].GetType(fullName);
-            }
-
-            TypeCache[fullName] = found;
-            return found;
         }
 
         // ── JSON helpers ─────────────────────────────────────────────────────

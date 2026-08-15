@@ -146,7 +146,7 @@ namespace BluePrinceAPI
         /// </summary>
         private static void PaintBareRenderers(GameObject root, RoomDefinition def)
         {
-            var material = FindMaterial(def.ShellMaterial, def.SourceBundle);
+            var material = ResolveMaterial(def.ShellMaterial, def.SourceBundle);
             if (material == null) return;
 
             var renderers = root.GetComponentsInChildren<MeshRenderer>(true);
@@ -265,7 +265,7 @@ namespace BluePrinceAPI
         /// duplicated per room and only resident once a room using them has been
         /// placed.
         /// </summary>
-        public static Material FindMaterial(string name, string ownerBundle = null)
+        public static Material ResolveMaterial(string name, string ownerBundle = null)
         {
             if (string.IsNullOrWhiteSpace(name)) return null;
 

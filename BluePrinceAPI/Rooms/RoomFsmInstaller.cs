@@ -39,7 +39,7 @@ namespace BluePrinceAPI
     /// project: a v1 manifest is refused rather than migrated, and the FSM importer
     /// tears down rather than leaving something broken behind.
     /// </summary>
-    public static class RoomFsmInstaller
+    internal static class RoomFsmInstaller
     {
         /// <summary>
         /// Install everything the definition asks for. Returns false if anything
@@ -248,7 +248,7 @@ namespace BluePrinceAPI
 
                 Plugin.Logger?.LogInfo(
                     $"room '{def.Id}': proxy '{referenceName}' ({kind}) on " +
-                    $"'{PathOf(prefab, host)}' with {count} entr(ies).");
+                    $"'{TransformPath.RelativeTo(host.transform, prefab.transform)}' with {count} entr(ies).");
                 return true;
             }
         }
@@ -711,7 +711,7 @@ namespace BluePrinceAPI
                 {
                     var where = current.gameObject == prefab
                         ? "the room root you authored"
-                        : $"'{PathOf(prefab, current.gameObject)}'";
+                        : $"'{TransformPath.RelativeTo(current, prefab.transform)}'";
                     why = $"no child '{part}' under {where}";
                     return null;
                 }
@@ -720,17 +720,6 @@ namespace BluePrinceAPI
             return current.gameObject;
         }
 
-        private static string PathOf(GameObject prefab, GameObject go)
-        {
-            if (go == null) return "<null>";
-            if (prefab != null && go == prefab) return ".";
-            var path = go.transform.name;
-            var p = go.transform.parent;
-            var guard = 0;
-            while (p != null && guard < 16 && (prefab == null || p.gameObject != prefab))
-            { path = p.name + "/" + path; p = p.parent; guard++; }
-            return path;
-        }
 
         private static string Text(JsonElement e, string name)
             => e.ValueKind == JsonValueKind.Object

@@ -532,8 +532,13 @@ No format change, no cross-repo cost, nothing downstream. Do this first: it shri
 surface before anything harder touches it.
 
 **A1 — delete the disk-loading branch.** `RoomDefinitionLoader.FromFile` and
-`FromDirectory`. Zero callers; no documentation references them. Removes the assembly's
-**only** `using System.IO`.
+`FromDirectory`. Zero callers; no documentation references them.
+
+> **CORRECTED during implementation — "removes the assembly's only `using System.IO`" was
+> wrong.** `BundleLoader.cs:169` calls `System.IO.File.Exists` **fully qualified**, to check
+> a bundle path before trying to load it, and my grep looked for the `using` *directive* so
+> it never saw the call. The plugin reads the filesystem and always did; A1 removes two
+> unused methods, which is reason enough, but it does not change what the assembly touches.
 
 **A2 — `RoomDefinition.Parse(json)`.** The body moves verbatim, `JsonSerializerOptions`
 becomes a private static on `RoomDefinition`. `FromBundle` and `FromLoadedBundles` move to
@@ -547,8 +552,21 @@ which is itself `internal`, so it was never usable from outside.
 | `RoomFsmInstaller` | internal | build step, called only from `RoomApi` |
 | `Json` | internal | only `FsmExport` uses it |
 | `ScenePump` | internal | see the callout below |
-| `BundleLoader.Load` / `Pump` / `BundleNameForPath` / `LoadedBundleNames` / `TextAssetNames` / `LoadedAssetNames` | internal | pipeline plumbing |
+| `BundleLoader.BundleNameForPath` / `LoadedBundleNames` / `TextAssetNames` / `LoadedAssetNames` | internal | pipeline plumbing and introspection with no author use |
+| `BundleLoader.Load` / `AllDone` | **stay public** | see the correction below |
 | `BundleLoader.FindPrefab` / `FindText` / `FindTexture` / `FindMaterial` / `FindMesh` / `HasAsset` | **stay public** | authors shipping their own assets need these |
+
+> **CORRECTED before implementation — this table originally sent `BundleLoader.Load`
+> internal, which contradicts the workflow two paragraphs above it.** `Load` is step one of
+> `BundleLoader.Load(path)` + `RoomDefinition.Parse(text)` + `RoomApi.Load(def)`; it is the
+> assets-only entry point, the only way to get a bundle's geometry without registering its
+> manifest, and internalising it would have deleted the hand-authored path in the same pass
+> that documented it. `AllDone` joins it: `LoadFromBundle` returns void and tells the caller
+> to poll, and this is the honest thing to poll.
+>
+> Two other rows were no-ops — `Pump` (`BundleLoader.cs:198`) and `Separator` (`:424`) are
+> already `internal`. The table was written from the public-surface census, which listed
+> what was public without re-checking each member's current modifier.
 
 > **`ScenePump` may be internal, but its `ScenePump(IntPtr)` constructor must stay
 > public.** Settled from `reference/il2cppinterop`, which is **1.5.1** and matches the

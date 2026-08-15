@@ -31,7 +31,7 @@ namespace BluePrinceAPI
     }
 
     /// <summary>
-    /// Phase 1: reading, writing and replacing the scalar fields of an FSM.
+    /// Reading, writing and replacing the scalar fields of an FSM.
     ///
     /// ── TWO RULES THAT APPLY TO EVERY METHOD HERE ──────────────────────────
     ///
@@ -72,10 +72,12 @@ namespace BluePrinceAPI
         // and choosing it IS the override - there is no policy argument, because a
         // caller reaching for the raw method has already said what they mean.
         //
-        // The raw form is not vestigial. Phase 0 builds FSMs detached, before any
-        // component exists, and the tests exercise actions that belong to no
-        // GameObject at all; a guard that required a component would make those
-        // unreachable. So the split is deliberate rather than a migration artifact.
+        // The raw form is not vestigial, and it is not internal-only. Construction
+        // happens detached, before any component exists, and the tests exercise actions
+        // that belong to no GameObject at all; a guard requiring a component would make
+        // those unreachable. It is also CONSUMER API in its own right - a mod editing an
+        // Fsm it built itself has no component to pass. So the split is deliberate
+        // rather than a migration artifact, and both halves stay public.
 
         public static FsmEditResult SetStartState(PlayMakerFSM component, string stateName)
             => Guarded(component, "SetStartState", () => SetStartState(component.Fsm, stateName));

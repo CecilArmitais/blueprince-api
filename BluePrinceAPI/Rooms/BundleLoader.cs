@@ -138,7 +138,7 @@ namespace BluePrinceAPI
         }
 
         /// <summary>Names of every asset cached from every loaded bundle.</summary>
-        public static IReadOnlyCollection<string> LoadedAssetNames => _assets.Keys;
+        internal static IReadOnlyCollection<string> LoadedAssetNames => _assets.Keys;
 
         /// <summary>
         /// Begin loading a bundle. Idempotent by path — asking twice is a no-op,
@@ -483,7 +483,7 @@ namespace BluePrinceAPI
         /// degrades into a per-batch one - which silently loaded a room inactive
         /// that had been explicitly asked to activate.
         /// </summary>
-        public static string BundleNameForPath(string path)
+        internal static string BundleNameForPath(string path)
         {
             if (string.IsNullOrWhiteSpace(path)) return null;
             for (var i = 0; i < _entries.Count; i++)
@@ -495,7 +495,7 @@ namespace BluePrinceAPI
         }
 
         /// <summary>Bundle names currently loaded, for diagnostics.</summary>
-        public static List<string> LoadedBundleNames()
+        internal static List<string> LoadedBundleNames()
         {
             var names = new List<string>();
             for (var i = 0; i < _entries.Count; i++)
@@ -603,7 +603,7 @@ namespace BluePrinceAPI
         /// a bundle rather than having to know their names in advance — the point
         /// of shipping a room as one self-describing file.
         /// </summary>
-        public static List<string> TextAssetNames()
+        internal static List<string> TextAssetNames()
         {
             var names = new List<string>();
             foreach (var kv in _texts) names.Add(kv.Key);

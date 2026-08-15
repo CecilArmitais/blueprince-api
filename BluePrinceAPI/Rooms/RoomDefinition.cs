@@ -1,4 +1,6 @@
+using System;
 using System.Collections.Generic;
+using System.Text.Json;
 
 namespace BluePrinceAPI
 {
@@ -18,6 +20,64 @@ namespace BluePrinceAPI
     /// </summary>
     public sealed class RoomDefinition
     {
+        /// <summary>
+        /// Lenient on purpose. Case-insensitivity costs nothing and removes a whole
+        /// class of "why is my room not loading" caused by `baseRarity` vs `BaseRarity`;
+        /// comments and trailing commas are for the hand-edited case, where a manifest
+        /// is a working file rather than a wire format.
+        /// </summary>
+        private static readonly JsonSerializerOptions Options = new JsonSerializerOptions
+        {
+            PropertyNameCaseInsensitive = true,
+            ReadCommentHandling         = JsonCommentHandling.Skip,
+            AllowTrailingCommas         = true,
+        };
+
+        /// <summary>
+        /// Parse a definition from JSON text. Returns null and logs on failure - a
+        /// malformed definition is an authoring mistake to report, not an exception to
+        /// propagate into the game's frame loop.
+        ///
+        /// PUBLIC BECAUSE THE HAND-AUTHORED PATH RUNS THROUGH IT. A consumer that wants
+        /// to supply its own manifest - from disk, from a config, from anywhere - needs
+        /// three calls and no more:
+        ///
+        ///   BundleLoader.Load(bundlePath);                  // geometry
+        ///   var def = RoomDefinition.Parse(myJson);         // manifest, however obtained
+        ///   RoomApi.Load(def);                              // register
+        ///
+        /// The API deliberately ships no file loader of its own. It had one - FromFile
+        /// and FromDirectory - and deleted it in 2026-08-14's organisation pass: reading
+        /// a file is a line of consumer code, while getting the leniency and the error
+        /// reporting right is not, so this is the half worth keeping public.
+        /// </summary>
+        public static RoomDefinition Parse(string json, string sourceLabel = "<string>")
+        {
+            if (string.IsNullOrWhiteSpace(json))
+            {
+                Plugin.Logger?.LogError($"room definition {sourceLabel}: empty.");
+                return null;
+            }
+
+            try
+            {
+                var def = JsonSerializer.Deserialize<RoomDefinition>(json, Options);
+                if (def == null)
+                    Plugin.Logger?.LogError($"room definition {sourceLabel}: parsed to null.");
+                return def;
+            }
+            catch (JsonException ex)
+            {
+                Plugin.Logger?.LogError($"room definition {sourceLabel}: invalid JSON - {ex.Message}");
+                return null;
+            }
+            catch (Exception ex)
+            {
+                Plugin.Logger?.LogError($"room definition {sourceLabel}: {ex.GetType().Name} - {ex.Message}");
+                return null;
+            }
+        }
+
         /// <summary>
         /// Field-for-field copy, used when applying a <see cref="RoomOverride"/>.
         ///

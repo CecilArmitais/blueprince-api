@@ -5,7 +5,7 @@ using Il2CppInterop.Runtime.InteropTypes.Arrays;
 namespace BluePrinceAPI
 {
     /// <summary>
-    /// Phase 3: whole-collection read, replace, and copy BETWEEN FSMs.
+    /// Whole-collection read, replace, and copy BETWEEN FSMs.
     ///
     /// ── WHAT PLAYMAKER ALREADY DOES, MEASURED ─────────────────────────────
     ///

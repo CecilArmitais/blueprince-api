@@ -249,7 +249,7 @@ namespace BluePrinceAPI
             // the census already knows it.
             if (!string.IsNullOrWhiteSpace(def.RotatorTarget))
             {
-                if (SceneRefs.CountSceneObjectsNamed(def.RotatorTarget) == 0)
+                if (SceneNameCensus.CountNamed(def.RotatorTarget) == 0)
                 {
                     report.Error("ROTATOR_NOT_FOUND",
                         $"rotatorTarget '{def.RotatorTarget}' does not resolve to any live scene object.",
@@ -636,7 +636,7 @@ namespace BluePrinceAPI
         {
             if (string.IsNullOrWhiteSpace(name)) return;
 
-            var count = SceneRefs.CountSceneObjectsNamed(name);
+            var count = SceneNameCensus.CountNamed(name);
 
             // A prefab we created ourselves survives day transitions via
             // DontDestroyOnLoad, so on re-apply it legitimately occupies its own

@@ -60,14 +60,14 @@ namespace BluePrinceAPI
                         var size  = PoolAccess.Size(proxy, poolName);
                         if (size < 0)
                         {
-                            sb.Append($"\n    pool '{poolName}' @ {PathOf(proxy.transform)}: " +
+                            sb.Append($"\n    pool '{poolName}' @ {TransformPath.Absolute(proxy.transform)}: " +
                                       $"{which} list is NULL");
                             continue;
                         }
 
                         var hits = PoolAccess.Count(proxy, poolName, engine);
                         totalHits += hits;
-                        sb.Append($"\n    pool '{poolName}' @ {PathOf(proxy.transform)}: " +
+                        sb.Append($"\n    pool '{poolName}' @ {TransformPath.Absolute(proxy.transform)}: " +
                                   $"{size} entries in the {which} list, contains engine x{hits}");
                     }
                 }
@@ -138,18 +138,5 @@ namespace BluePrinceAPI
             return hits;
         }
 
-        private static string PathOf(Transform t)
-        {
-            var sb = new StringBuilder(t.name);
-            var p  = t.parent;
-            var guard = 0;
-
-            while (p != null && guard++ < 12)
-            {
-                sb.Insert(0, p.name + "/");
-                p = p.parent;
-            }
-            return sb.ToString();
-        }
     }
 }

@@ -227,7 +227,7 @@ namespace BluePrinceAPI
             // switch could never have caught - there is no enumerating every Unity
             // type an action might reference, so the FAMILY has to be matched.
             //
-            // Worth noting the smaller sweep missed this entirely: Phase 0 scanned 400
+            // Worth noting the smaller sweep missed this entirely: an early pass scanned 400
             // FSMs and reported zero unclassified fields. A clean small sample reads
             // exactly like complete coverage.
             if (DerivesFromUnityObject(probe))

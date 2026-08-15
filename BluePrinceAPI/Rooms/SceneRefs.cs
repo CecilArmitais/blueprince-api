@@ -104,25 +104,6 @@ namespace BluePrinceAPI
         }
 
         /// <summary>
-        /// How many live scene objects carry this name.
-        ///
-        /// This backs the name-collision gate. PlayMaker resolves objects by
-        /// name and returns an arbitrary first match, so introducing a duplicate
-        /// name gives draft logic a coin-flip chance of grabbing the wrong one —
-        /// a silent wrong-branch stall with no log output that cost a full
-        /// debugging cycle once already.
-        ///
-        /// Answered from <see cref="SceneNameCensus"/> rather than by walking the
-        /// scene per call. The walk is 218 ms against 143k transforms and this
-        /// used to run twice per validation, which was the entire ~10 s validation
-        /// cost at launch. Same snapshot semantics, one walk per scene.
-        /// </summary>
-        public static int CountSceneObjectsNamed(string name)
-        {
-            return SceneNameCensus.CountNamed(name);
-        }
-
-        /// <summary>
         /// Every picker list carrying this name.
         ///
         /// Deliberately returns all matches rather than one. The baseline lists

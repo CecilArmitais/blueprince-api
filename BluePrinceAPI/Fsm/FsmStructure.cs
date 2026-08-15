@@ -4,7 +4,7 @@ using Il2CppInterop.Runtime.InteropTypes.Arrays;
 namespace BluePrinceAPI
 {
     /// <summary>
-    /// Phase 2: adding, removing and replacing ELEMENTS of an FSM's collections.
+    /// Adding, removing and replacing ELEMENTS of an FSM's collections.
     ///
     /// ── EACH COLLECTION HAS ITS OWN RULE. MEASURED, NOT ASSUMED. ───────────
     ///
