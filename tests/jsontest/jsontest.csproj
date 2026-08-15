@@ -28,6 +28,7 @@
   <ItemGroup>
     <Compile Include="Program.cs" />
     <Compile Include="$(UnityProjectDir)\Packages\com.cecilarmitais.blueprince-roomtools\Editor\BpJson.cs" />
+    <Compile Include="$(UnityProjectDir)\Packages\com.cecilarmitais.blueprince-roomtools\Editor\BpFsmTemplates.cs" />
   </ItemGroup>
 
   <!-- The fixture root, handed to the program so it has no path of its own. -->

@@ -189,8 +189,105 @@ static class Program
         }
 
         Console.WriteLine();
+        Console.WriteLine("=== TEMPLATES ===");
+        //
+        // The key sets below are transcribed from FsmExport's writers, which define the
+        // format. If one drifts, an author's new entry loses a field silently: FsmImport
+        // reads what it recognises and ignores the rest, so a wrong key name imports
+        // cleanly and does nothing.
+        //
+        // The fixtures CANNOT be used for this - they are schema 1 and predate
+        // maxLoopCount, colorIndex and three of the variable fields.
+        TemplateKeys("states", "", "name,description,isSequence,transitions,actions");
+        TemplateKeys("transitions", "", "event,toState");
+        TemplateKeys("globalTransitions", "", "event,toState");
+        TemplateKeys("events", "", "name,global");
+        TemplateKeys("variables", "FsmString",
+                     "name,type,showInInspector,tooltip,networkSync,value");
+
+        // Every variant must build valid JSON with a value shaped for its type - that
+        // shape is what FsmImport.BuildVariable reads back, per type.
+        foreach (var t in new[] { "FsmString", "FsmInt", "FsmFloat", "FsmBool",
+                                  "FsmVector2", "FsmVector3", "FsmColor", "FsmRect",
+                                  "FsmQuaternion" })
+        {
+            var raw = BpFsmTemplates.Build("variables", t, null);
+            string e;
+            var r = BpJson.Parse(raw, out e);
+            var typed = r != null && BpJson.Unquote(r.Get("type").Raw(raw)) == t;
+            Expect("variable/" + t + " builds and names its type", typed, e ?? "type mismatch");
+        }
+
+        // A duplicate state name is REFUSED by the importer, so this is correctness.
+        {
+            var taken = new List<string> { "New State", "New State 2" };
+            var raw = BpFsmTemplates.Build("states", "", taken);
+            string e;
+            var got = BpJson.Unquote(BpJson.Parse(raw, out e).Get("name").Raw(raw));
+            Expect("unique name skips what is taken", got == "New State 3", $"got '{got}'");
+        }
+
+        // An array with no template falls through rather than inventing a shape.
+        Expect("actions has no template", BpFsmTemplates.Variants("actions") == null, "");
+        Expect("an unknown array has no template", BpFsmTemplates.Variants("wibble") == null, "");
+
+        Console.WriteLine();
+        Console.WriteLine("=== A TEMPLATE INTO A REAL DOCUMENT ===");
+        {
+            var f = Path.Combine(content, "example_items_fsm.json");
+            if (!File.Exists(f)) Console.WriteLine("  SKIP (no example_items_fsm.json)");
+            else
+            {
+                var src = File.ReadAllText(f);
+                string e;
+                var root = BpJson.Parse(src, out e);
+                var states = root.Get("states");
+                var was = states.Children.Count;
+
+                var taken = new List<string>();
+                for (var i = 0; i < states.Children.Count; i++)
+                {
+                    var nm = states.Children[i].Get("name");
+                    if (nm != null) taken.Add(BpJson.Unquote(nm.Raw(src)));
+                }
+
+                states.Insert(states.Children.Count, BpFsmTemplates.Build("states", "", taken));
+                var outp = BpJson.Write(src, root);
+
+                string e2;
+                var re = BpJson.Parse(outp, out e2);
+                Expect("output re-parses", re != null, e2);
+                if (re != null)
+                {
+                    var now = re.Get("states").Children.Count;
+                    Expect("one state added", now == was + 1, $"{was} -> {now}");
+                    var added = re.Get("states").Children[now - 1];
+                    Expect("the added state carries its transitions array",
+                           added.Get("transitions") != null, "");
+                    Expect("and its actions array", added.Get("actions") != null, "");
+                }
+
+                BpJson.ClearEdits(root);
+                Expect("revert restores the source byte for byte",
+                       BpJson.Write(src, root) == src, "");
+            }
+        }
+
+        Console.WriteLine();
         Console.WriteLine(fail == 0 ? "ALL PASS" : $"{fail} FAILURE(S)");
         Environment.Exit(fail == 0 ? 0 : 1);
+    }
+
+    /// A template's key set, in order, against what FsmExport writes.
+    static void TemplateKeys(string arrayKey, string variant, string expected)
+    {
+        var raw = BpFsmTemplates.Build(arrayKey, variant, null);
+        string err;
+        var r = BpJson.Parse(raw, out err);
+        if (r == null) { Bad($"{arrayKey} template does not parse - {err}"); return; }
+
+        var got = string.Join(",", r.Keys.ToArray());
+        Expect($"{arrayKey} template keys", got == expected, $"got {got}");
     }
 
     /// Apply a structural edit and require an exact result, then require that result

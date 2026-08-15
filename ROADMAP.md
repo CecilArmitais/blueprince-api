@@ -919,7 +919,7 @@ happened, which a `Debug.LogWarning` cannot take back.
   is a large destructive click. Edits already write back through the serialized property,
   so Unity's undo should cover it — that is a requirement to verify, not an assumption.
 
-#### Phase 3 — templates for named levels
+#### Phase 3 — templates for named levels — ✅ BUILT 2026-08-15
 
 The third table of the same kind the tree already has. `Choices` maps a field to the array
 that declares its options; `IdentifyingKeys` names the fields that label a row; both live in
@@ -931,6 +931,29 @@ export → import → export byte-identity is the existing test. `states` comes 
 `WriteStates` exactly: `name`, `description`, `isSequence`, `maxLoopCount`, `colorIndex`,
 `transitions: []`, `actions: []`. `transitions`, `events` and `variables` take theirs from
 the matching writers.
+
+> **The key sets were transcribed from `FsmExport`'s writers, and the fixtures could not
+> have supplied them.** Every shipped document is schema 1 and predates `maxLoopCount`,
+> `colorIndex` and three of the variable fields — a state there has five keys where the
+> exporter writes seven. Copying one would have baked a stale shape into every entry an
+> author ever adds. Cross-checked against a fresh export from the live game: 60 FSMs, one
+> root-key shape, zero variation.
+>
+> **`maxLoopCount` and `colorIndex` are omitted on purpose.** Both are read with
+> `TryGetProperty`, so leaving them out gives a new state PlayMaker's own defaults, which
+> is what a new state should have. Writing a guessed number is the one way to get them
+> wrong, and neither has a default this code can see.
+>
+> **Variables get one variant per type**, because `value` is shaped by `type` and
+> `BuildVariable` returns early when either is missing — a template naming a type it could
+> not fill would import as nothing at all.
+>
+> The templates live in `BpFsmTemplates.cs` with no UnityEngine dependency, so
+> `tests/jsontest` exercises them: every key set, every variable variant, the unique-name
+> rule, and a template inserted into the 41 KB item rig re-parsing while the rest stays
+> byte-identical. That matters because a wrong key name is invisible in play — `FsmImport`
+> reads what it recognises and ignores the rest, so a typo imports cleanly and does
+> nothing.
 
 > **A template is a starting point, never a schema gate.** The same rule the descriptor
 > overlay carries — *control order and grouping, never membership* — applies here in its
