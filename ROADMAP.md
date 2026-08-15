@@ -457,13 +457,53 @@ API makes.
   checks against the real thing and fails with a Problem naming the fix — catalogue for
   discoverability, importer for correctness.
 
-### The API organisation pass — scoped 2026-08-14
+### The API organisation pass — ✅ BUILT 2026-08-15, verified in game
 
 **This is a surface rework, not a behaviour change.** No format changes, no runtime
 semantics move, and the manifest is untouched. Every item below is a deletion, a
 visibility change, a rename, or a namespace move. That containment is deliberate: the
 pipeline is verified in game and must stay that way, so nothing here is allowed to need
 re-verification beyond a build and a launch.
+
+#### Verification
+
+Both phases deployed and run. The room pipeline's log output is **identical to the
+pre-Phase-A run line for line** — proxy path, 8 FSMs, 1 external FSM, 525 pool entries,
+`validate 'my_room': OK` — which is what B3 had to leave alone, having rewired 18 error
+branches underneath it. `ScenePump` registers and ticks as an internal type, settling the
+one A3 question that had been decided from reference source rather than measured.
+
+`tests/fsm_regression.cs` — the only consumer the compiler cannot check, since it resolves
+against the deployed assembly through Mono.CSharp — passed all six checks:
+
+```
+R1  unimplemented param kind or variable type: 0 of 12045          PASS
+R2  broad sample: 240 ok / 15 failed / 219 byte-identical of 255   PASS
+R3  proxies (untemplated subject)                                  PASS
+R4  enabled (disabled subject)                                     PASS
+R5  template link                                                  PASS
+R6  CONTROL Nook rig byte-identity: True (83290 bytes)             PASS
+```
+
+That it ran at all is B1's runtime proof: Mono.CSharp compiles the whole snippet before
+executing any of it, so the 15 hand-rewritten `BluePrinceAPI.FsmTools.*` references had to
+resolve or nothing would have happened. R2's 15 failures are dominated by ambiguous-
+reference refusals (`2 objects share a name`) — the documented refuse-never-guess policy
+working, not a regression.
+
+> **A timed-out Bridge call is not a no-op, and that nearly produced a wrong report.** The
+> first run exceeded the client's 180 s default and died on `recv`; the work had already
+> executed — the log grew 158 → 286 lines — and only the reply was lost. The 13 `[Error]`
+> rollbacks it left behind looked like a Phase B regression until the suite was re-run with
+> `--timeout 600` and came back green. Read the log before concluding a hung call did
+> nothing, and raise the timeout rather than the alarm.
+
+#### Still not verified
+
+The **21-case validation suite did not run in either pass** — it needs `example_room`, which
+is not deployed. Phase A moved `RoomValidator`'s two name-count call sites, and while the
+gate ran correctly against `my_room` (no false collision), its *discriminating* power is
+what the suite provides and that remains unexercised.
 
 #### The problem, measured
 
