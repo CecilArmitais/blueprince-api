@@ -27,7 +27,8 @@ namespace BluePrinceAPI.FsmTools
         /// </summary>
         Exotic,
 
-        /// <summary>Not recognised. Never silently skipped - see FsmParam.Classify.</summary>
+        /// <summary>Not recognised. Never silently skipped — an unclassified field is
+        /// reported, not dropped.</summary>
         Unknown,
     }
 
