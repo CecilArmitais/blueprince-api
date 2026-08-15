@@ -428,10 +428,6 @@ namespace RoomLab
         }
 
         /// <summary>
-        /// Apply one mutation to a copy of the good definition and require the
-        /// validator to produce a specific finding code.
-        /// </summary>
-        /// <summary>
         /// Exercise the activation lifecycle against the live scene.
         ///
         /// Every step reads back the LIVE pool count rather than trusting the
@@ -495,6 +491,10 @@ namespace RoomLab
             Log.LogInfo("--- lifecycle test end ---");
         }
 
+        /// <summary>
+        /// Apply one mutation to a copy of the good definition and require the
+        /// validator to produce a specific finding code.
+        /// </summary>
         private bool Expect(string label, System.Action<RoomDefinition> break_, string expectedCode)
         {
             var def = Clone(_base);

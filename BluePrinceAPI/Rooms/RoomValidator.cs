@@ -21,6 +21,13 @@ namespace BluePrinceAPI
         public const int SupportedSchemaVersion = 3;
 
 
+        /// <summary>
+        /// Check one definition and return everything wrong with it. Creates nothing,
+        /// registers nothing, mutates nothing.
+        ///
+        /// Runs the document-level checks always; the rotator, pool and name-collision
+        /// checks need a live scene and are reported as skipped when there is none.
+        /// </summary>
         /// <param name="def">definition to check</param>
         /// <param name="ownedPrefab">a prefab this API already created for this
         /// room, excluded from the name-collision count. Non-null only when
