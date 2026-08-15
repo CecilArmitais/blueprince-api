@@ -5,27 +5,22 @@ using System.Text.Json;
 namespace BluePrinceAPI
 {
     /// <summary>
-    /// Everything needed to make one custom room draftable.
+    /// Everything needed to make one custom room draftable: what it is called, how
+    /// often it is drawn, which pools it belongs to, and the geometry, doors, FSMs
+    /// and card art it ships with.
     ///
-    /// The field set is deliberately close to the empirically determined
-    /// MINIMUM VIABLE ROOM rather than to the full room anatomy. Each element
-    /// below was established by single-variable ablation, one in-game day per
-    /// test, by stripping a real room until it stopped working. Fields marked
-    /// REQUIRED are the ones whose removal broke it; everything else was proven
-    /// removable and is therefore optional here too.
+    /// Usually loaded from a bundle's manifest rather than built by hand. Only
+    /// <see cref="Id"/>, <see cref="Name"/>, <see cref="RotatorTarget"/> and one entry
+    /// in <see cref="Pools"/> are required; everything else has a working default.
+    /// Check it with <see cref="RoomApi.Validate"/> before shipping.
     ///
-    /// This is the vertical-slice shape: a synthesised room with no mesh. Asset
-    /// bundle fields (meshes, materials, doors, FSM attachments, map tiles) are
-    /// not here yet, but the pipeline they will feed is.
+    /// Why these fields and not others, and the measurements behind the defaults:
+    /// docs/API-NOTES.md.
     /// </summary>
     public sealed class RoomDefinition
     {
-        /// <summary>
-        /// Lenient on purpose. Case-insensitivity costs nothing and removes a whole
-        /// class of "why is my room not loading" caused by `baseRarity` vs `BaseRarity`;
-        /// comments and trailing commas are for the hand-edited case, where a manifest
-        /// is a working file rather than a wire format.
-        /// </summary>
+        /// <summary>Lenient: property names are case-insensitive, and comments and
+        /// trailing commas are allowed.</summary>
         private static readonly JsonSerializerOptions Options = new JsonSerializerOptions
         {
             PropertyNameCaseInsensitive = true,
@@ -34,22 +29,15 @@ namespace BluePrinceAPI
         };
 
         /// <summary>
-        /// Parse a definition from JSON text. Returns null and logs on failure - a
-        /// malformed definition is an authoring mistake to report, not an exception to
-        /// propagate into the game's frame loop.
+        /// Parse a definition from JSON text. Returns null and logs the reason on
+        /// failure; it never throws.
         ///
-        /// PUBLIC BECAUSE THE HAND-AUTHORED PATH RUNS THROUGH IT. A consumer that wants
-        /// to supply its own manifest - from disk, from a config, from anywhere - needs
-        /// three calls and no more:
-        ///
-        ///   BundleLoader.Load(bundlePath);                  // geometry
-        ///   var def = RoomDefinition.Parse(myJson);         // manifest, however obtained
-        ///   RoomApi.Load(def);                              // register
-        ///
-        /// The API deliberately ships no file loader of its own. It had one - FromFile
-        /// and FromDirectory - and deleted it in 2026-08-14's organisation pass: reading
-        /// a file is a line of consumer code, while getting the leniency and the error
-        /// reporting right is not, so this is the half worth keeping public.
+        /// To supply your own manifest, three calls:
+        /// <code>
+        /// BundleLoader.Load(bundlePath);            // geometry
+        /// var def = RoomDefinition.Parse(myJson);   // manifest, however you got it
+        /// RoomApi.Load(def);                        // register
+        /// </code>
         /// </summary>
         public static RoomDefinition Parse(string json, string sourceLabel = "<string>")
         {
@@ -78,184 +66,90 @@ namespace BluePrinceAPI
             }
         }
 
-        /// <summary>
-        /// Field-for-field copy, used when applying a <see cref="RoomOverride"/>.
-        ///
-        /// The collections that an override can REPLACE (Pools) are copied so a
-        /// patched definition cannot write back into the packaged one. Doors are
-        /// shared by reference deliberately: they describe geometry that is
-        /// already built and that no override may touch, so copying them would
-        /// imply a mutability that does not exist.
-        /// </summary>
+        /// <summary>Field-for-field copy, used when applying a
+        /// <see cref="RoomOverride"/>.</summary>
         internal RoomDefinition ShallowCopy()
         {
             return (RoomDefinition)MemberwiseClone();
         }
 
-        /// <summary>Schema version of this document. Bumped when the shape changes
-        /// incompatibly, so an old definition fails loudly instead of subtly.
-        ///
-        /// VERSION 2 dropped four author-facing fields and renamed a fifth:
-        /// `engineName` and `prefabName` are now derived from <see cref="Name"/>
-        /// and <see cref="Id"/>; `rarity` from <see cref="BaseRarity"/>;
-        /// `doorFsm`, `doorModel` and `deadEndFinder` are fixed internally;
-        /// `poolWeight` became <see cref="RoomCount"/>; and the whole `floor`
-        /// block is gone. A version-1 manifest names things that no longer
-        /// exist, so it is REFUSED rather than silently half-applied - the
-        /// dropped fields would be ignored and the room would ship with default
-        /// names colliding against every other v1 room.
-        /// </summary>
+        /// <summary>Schema version of this document. Current is 3. Older manifests are
+        /// refused rather than half-applied, so re-export rather than editing this
+        /// number.</summary>
         public int SchemaVersion { get; set; } = 3;
 
         /// <summary>
-        /// Which bundle this manifest came from. Set by the loader, never by the
-        /// author - it is the room's NAMESPACE, so letting a manifest declare it
-        /// would let a mod claim another mod's assets.
-        ///
-        /// Unqualified asset names in this definition resolve against this
-        /// bundle first, then globally. Null for a loose JSON definition, which
-        /// therefore resolves globally only.
+        /// Which bundle this manifest came from — the room's asset namespace. Set by
+        /// the loader, never by the author. Unqualified asset names resolve against
+        /// this bundle first, then globally; null for a loose JSON definition, which
+        /// resolves globally only.
         /// </summary>
         internal string SourceBundle { get; set; }
 
         /// <summary>
-        /// Stable identifier for this room, and one of the only two names an
-        /// author writes. Never shown to the player.
-        ///
-        /// It is the room's key everywhere the API needs one: double-registration
-        /// detection, log output, and <see cref="PrefabName"/>. Treat it like a
-        /// package name - lowercase, no spaces, and distinctive enough that
-        /// another mod will not pick the same one.
+        /// REQUIRED. Stable identifier, never shown to the player. Treat it like a
+        /// package name — lowercase, no spaces, and distinctive enough that another
+        /// mod will not pick the same one.
         /// </summary>
         public string Id { get; set; }
 
         /// <summary>
-        /// The room's name, and the other name an author writes. This is what a
-        /// player sees.
+        /// REQUIRED. The room's display name, as the player sees it.
         ///
-        /// WHY ONE FIELD AND NOT FOUR. The game keeps this name in four places -
-        /// the engine object's name, the engine's ROOM NAME variable, the card
-        /// HEADLINE, and (by convention) the prefab - and maintains an invariant
-        /// between two of them that nothing enforces: `upper(ROOM NAME)` equals
-        /// the object name. Every one of those was an author-facing field here,
-        /// which meant four chances to write four different names and one silent
-        /// failure mode per pair. Deriving them from a single value reproduces
-        /// the game's convention by construction.
-        ///
-        /// <see cref="Headline"/> stays separate ONLY because the card accepts
-        /// rich text and a room may legitimately want styling there. Left unset
-        /// it falls back to this.
+        /// <see cref="EngineName"/>, <see cref="RoomName"/> and the card title are all
+        /// derived from this, so there is one name to get right rather than four. Set
+        /// <see cref="Headline"/> only if the card needs rich-text styling.
         /// </summary>
         public string Name { get; set; }
 
         // --- REQUIRED: the engine ------------------------------------------
 
-        /// <summary>
-        /// Name of the engine GameObject. DERIVED: <see cref="Name"/> uppercased.
-        ///
-        /// This is load-bearing beyond cosmetics: <c>RoomDatabase.GetRoomByName</c>
-        /// matches on <c>SourceGameobject.name</c> (case-insensitively) — NOT on
-        /// Headline and NOT on the engine's ROOM NAME variable. Uppercase is the
-        /// game's own convention across all 158 engines.
-        /// </summary>
+        /// <summary>Name of the engine GameObject. Derived: <see cref="Name"/>
+        /// uppercased.</summary>
         public string EngineName =>
             string.IsNullOrWhiteSpace(Name) ? null : Name.Trim().ToUpperInvariant();
 
-        /// <summary>
-        /// Name for the synthesised prefab GameObject. DERIVED from
-        /// <see cref="Id"/> rather than from <see cref="Name"/>, deliberately.
-        ///
-        /// PlayMaker resolves GameObjects by name and takes an arbitrary first
-        /// match, so this name must not collide with anything in the scene. Two
-        /// mods that both ship a "Library" would collide on a display name; they
-        /// are far less likely to collide on an id, which is the one value an
-        /// author is already told to keep distinctive. The validator still
-        /// checks, because "less likely" is not "cannot".
-        /// </summary>
+        /// <summary>Name for the synthesised prefab GameObject. Derived from
+        /// <see cref="Id"/>. It has to be unique in the scene — which is why the id
+        /// must be distinctive, and the validator checks it.</summary>
         public string PrefabName => string.IsNullOrWhiteSpace(Id) ? null : Id.Trim();
 
         /// <summary>
-        /// The engine's RARITY string. DERIVED from <see cref="BaseRarity"/> and
-        /// never authored.
+        /// The engine's RARITY string. Derived from <see cref="BaseRarity"/>, never
+        /// authored — the two cannot disagree.
         ///
-        /// Static analysis of every FSM touching RARITY shows what it actually
-        /// is: the room's CURRENT rarity, mutable at runtime. It is READ in only
-        /// three places - `ROOM INFO` to print on the card, `FLOORPLAN` and
-        /// `Wrench Gear Animated` to branch before changing it - and WRITTEN by
-        /// the rarity-shift mechanic, which records each change through
-        /// `Record_RarityShift` into a `Rarity Shifts` hashtable that SAVE SYSTEM
-        /// persists. `RARITY OVERRIDE` is a third thing again, an int written
-        /// from ~30 sites in PLAN PICKER for day and character adjustments.
-        ///
-        /// No FSM reads BaseRarity at all - that is C#-side. Measured, not
-        /// assumed: 12,050 FSMs serialised, zero name it, with three positive
-        /// controls hitting and 1,939 Get/SetProperty actions proving a C# field
-        /// read would have been visible.
-        ///
-        /// CORRECTED: this comment used to add "and it is what decides which
-        /// tier's pools a room belongs to". It does not. Pool membership is
-        /// authored and static - no ArrayListAdd/Remove anywhere is gated on a
-        /// rarity value. BaseRarity feeds the DRAW: RoomDeckMixer.
-        /// ShuffleDeckByRarity against a week x slot x rank probability table,
-        /// plus RoomDraftHelper's DeckMixThresholdByRarity_Free/_Gems. Changing a
-        /// room's rarity reweights it inside every pool it is already in and
-        /// moves it into none.
-        ///
-        /// So these are the AUTHORED TIER and its CURRENT VALUE. Letting an
-        /// author set them independently only creates the possibility of a card
-        /// displaying one rarity while the room draws from another tier's pools.
-        /// Deriving makes that unrepresentable rather than merely checked.
-        ///
-        /// NOT SUPPORTED: rarity shifting on a custom room. The engine is rebuilt
-        /// every scene load and this value re-written, which may clobber a shift
-        /// the player earned. See the save-system entry in the roadmap.
+        /// NOT SUPPORTED: rarity shifting on a custom room. The engine is rebuilt on
+        /// every scene load and this value re-written, which may clobber a shift the
+        /// player earned.
         /// </summary>
         public string Rarity => BaseRarity.ToString();
 
         /// <summary>
-        /// Name of the rotator object the engine points at. This is what decides
-        /// where the game may legally place the room, so it MUST match the room's
-        /// door layout.
+        /// REQUIRED. Name of the rotator object the engine points at. It decides where
+        /// the game may legally place the room, so it MUST match the door layout.
         ///
-        /// A null RotatorTarget is the second silent killer: the game softlocks
-        /// when a draft is opened while standing in the room, with no log output.
+        /// Getting it wrong or leaving it null softlocks the game when a draft is
+        /// opened while the player stands in the room, with nothing in the log.
         ///
-        /// CANONICAL CONFIGURATIONS. Copy a whole row - rotator, walls and doors
-        /// are one decision, not three. Measured over 158 stock room engines,
-        /// reached through each engine's own `RotatorTarget` and `Room Prefab`
-        /// PlayMaker variables, and classified by door TOPOLOGY (how many, and
-        /// opposite vs adjacent) rather than by compass direction, because
-        /// topology is invariant under the room's rotation:
-        ///
-        ///   shape     rotator              walls N/S/E/W        doors    stock
-        ///   --------  -------------------  -------------------  -------  -----
-        ///   dead end  "Dead End Rotator"   Closed/Door/Closed/Closed  NONE   47
-        ///   straight  "Straight Rotator"   Door/Door/Closed/Closed    N,S    25
-        ///   corner    "Corner Rotator"     Closed/Door/Closed/Door    S,W    33
-        ///   T         "T Rotator"          Closed/Door/Door/Door      S,E,W  27
-        ///   4-way     "4way Rotator"       Door/Door/Door/Door        N,S,E,W 15
-        ///
-        /// Stock examples: Corridor (straight); Bedroom, Billiard Room, Bookshop
-        /// (corner); Aquarium, Chapel (T); Archives, Chamber of Mirrors, Cloister
-        /// (4-way). Eight one-off exceptions exist across 158 engines; they are
-        /// not a second convention worth copying.
-        ///
-        /// NOTE THE DEAD END ROW: 47 of the 49 dead-end templates contain NO door
-        /// object at all, while still declaring WallSouth = Door. Room.Wall*
-        /// describes OPENINGS, not door objects. A dead-end room should therefore
-        /// leave <see cref="Doors"/> empty.
+        /// COPY A WHOLE ROW — rotator, walls and doors are one decision, not three:
+        /// <code>
+        /// shape     rotator             walls N/S/E/W              doors
+        /// --------  ------------------  -------------------------  -------
+        /// dead end  Dead End Rotator    Closed/Door/Closed/Closed  none
+        /// straight  Straight Rotator    Door/Door/Closed/Closed    N,S
+        /// corner    Corner Rotator      Closed/Door/Closed/Door    S,W
+        /// T         T Rotator           Closed/Door/Door/Door      S,E,W
+        /// 4-way     4way Rotator        Door/Door/Door/Door        N,S,E,W
+        /// </code>
+        /// A dead end declares WallSouth = Door but leaves <see cref="Doors"/> empty:
+        /// Room.Wall* describes OPENINGS, not door objects.
         /// </summary>
         public string RotatorTarget { get; set; } = "Dead End Rotator";
 
         // --- REQUIRED: the database record ----------------------------------
 
-        /// <summary>RoomTemplate.BaseRarity. 1-4 are the draftable tiers.
-        ///
-        /// 0 appears to mean "not draftable" — inferred from the only three
-        /// entries at 0 across 169 being the two scene-authored starting rooms
-        /// and a secret room. Inferred, never ablated, so the validator warns
-        /// rather than errors on 0.
-        /// </summary>
+        /// <summary>How rare the room is. 1-4 are the draftable tiers; 0 appears to
+        /// mean "not draftable" and the validator warns on it.</summary>
         public int BaseRarity { get; set; } = 1;
 
         // --- REQUIRED: pool membership ---------------------------------------
@@ -267,22 +161,12 @@ namespace BluePrinceAPI
         public List<string> Pools { get; set; } = new List<string>();
 
         /// <summary>
-        /// How many COPIES of this room to put in each pool it joins. 1 is
-        /// normal.
+        /// How many COPIES of this room to put in each pool it joins. Ship at 1; the
+        /// validator warns above that.
         ///
-        /// Named for what it literally is rather than for its effect. A pool is
-        /// an ArrayList and joining it N times puts N entries in that list, so
-        /// this is a count of rooms, not an abstract weight - and the difference
-        /// matters when reasoning about a pool's size or reading one back.
-        ///
-        /// A TESTING AID, and a documented one: more copies means better odds,
-        /// and it is trivially undone because pools are rebuilt from scratch on
-        /// every scene load. Its purpose is to make absence meaningful — at 1,
-        /// not seeing a room over two in-game days is entirely consistent with
-        /// bad luck, so a no-show proves nothing. Raise it to make "still not
-        /// offered" real evidence.
-        ///
-        /// Ship at 1. The validator warns above that.
+        /// Raising it is a testing aid — more copies means better odds, so a room that
+        /// still never appears is real evidence rather than bad luck. Harmless to
+        /// change, since pools are rebuilt from scratch on every scene load.
         /// </summary>
         public int RoomCount { get; set; } = 1;
 
@@ -385,45 +269,33 @@ namespace BluePrinceAPI
             return null;
         }
 
-        /// <summary>
-        /// The room's entry in RoomDatabase — which is the NORTH CARD, not a separate
-        /// image. Measured across all 172 stock engines with texture variables:
-        /// RoomTemplate.Icon is one of the eight in 172 of 172, always the 512x512 north
-        /// card. There was never a ninth picture, so there is no ninth field.
-        /// </summary>
+        /// <summary>The room's icon in RoomDatabase, which is the north card rather
+        /// than a separate image — there is no ninth picture to supply.</summary>
         public string PrimaryIcon
         {
             get { return CardNorth; }
         }
 
         /// <summary>
-        /// Name of a PREFAB from a loaded bundle, instantiated as the room's
-        /// static contents.
+        /// Name of a PREFAB from a loaded bundle, instantiated as the room's static
+        /// contents. This is how authored layout reaches the game — a prefab keeps its
+        /// whole hierarchy and transforms, where loose meshes would lose them.
         ///
-        /// This is how authored LAYOUT reaches the game. A mesh carries only
-        /// vertices, so bundling loose meshes loses any arrangement between
-        /// them; a prefab serialises the whole hierarchy with its transforms, so
-        /// what you lay out in Unity is what appears in the room.
+        /// Instantiated at identity under the room root, so author it in place.
         ///
-        /// Instantiated at identity under the room root — author it in place.
-        ///
-        /// BUILT-IN COMPONENTS ONLY. Transform / MeshFilter / MeshRenderer /
-        /// colliders / Light / AudioSource are fine. Do NOT put game
-        /// MonoBehaviours (Room, PlayMakerFSM) in it: those need matching script
-        /// identities in the authoring project, and the API synthesises them at
-        /// runtime instead.
+        /// BUILT-IN COMPONENTS ONLY. Transform, MeshFilter, MeshRenderer, colliders,
+        /// Light and AudioSource are fine. Do NOT include game MonoBehaviours such as
+        /// Room or PlayMakerFSM; the API synthesises those at runtime.
         /// </summary>
         public string Shell { get; set; }
 
-        /// <summary>Material applied to every renderer in the shell that has
-        /// none. Resolved by name - the BUNDLE is tried first, then the game -
-        /// so a room can name its own material or borrow a stock one.
+        /// <summary>Material applied to every renderer in the shell that has none.
+        /// Resolved by name, bundle first then the game, so a room can name its own or
+        /// borrow a stock one.
         ///
-        /// The default is a GAME material, and deliberately so. It is an atlas,
-        /// so on a mesh whose UVs were not authored against it the result is a
-        /// jumble of unrelated symbols - obviously wrong at a glance, which is
-        /// what a fallback should be. An untextured surface reads as
-        /// intentional, and that is the worse failure.</summary>
+        /// The default is a game atlas: on a mesh whose UVs were not authored for it
+        /// the result is obviously wrong at a glance, which is what a fallback should
+        /// be.</summary>
         public string ShellMaterial { get; set; } = "Bequest__MasterMaterial";
 
         // NO FLOOR FIELD. It was removed in schema 2, and the reason is worth
@@ -445,59 +317,43 @@ namespace BluePrinceAPI
         // substituting for it.
 
         /// <summary>
-        /// Optional Room component on the prefab root, carrying placement
-        /// metadata: wall configuration, room type, size and rotation flags.
+        /// Optional Room component on the prefab root: wall configuration, room type,
+        /// size and rotation flags.
         ///
-        /// NULL MEANS "do not add it", and that is a working configuration — a
-        /// room with no Room component at all drafts and places fine, it is
-        /// simply a featureless void that any pool accepts. Keeping this
-        /// optional means a Room component that misbehaves can be switched off
-        /// by deleting one block from the JSON, with no rebuild.
+        /// Null means "do not add it", which is a working configuration — the room
+        /// drafts and places fine, it is simply a featureless void that any pool
+        /// accepts.
         /// </summary>
         public RoomComponentDefinition Room { get; set; }
 
         /// <summary>
-        /// Doors to graft onto the room, cloned from a stock room that already
-        /// has one on that side.
-        ///
-        /// Empty means no door objects, which is a working configuration: 30 of
-        /// the 101 stock rooms have no door container at all, and the entrance
-        /// door is frequently owned by the neighbouring room or the grid rather
-        /// than by the room being entered.
+        /// Doors to graft onto the room, cloned from a stock room that already has one
+        /// on that side. Empty is a working configuration — many stock rooms have no
+        /// door objects, the neighbouring room or the grid owning them instead.
         /// </summary>
         public List<DoorDefinition> Doors { get; set; } = new List<DoorDefinition>();
 
         /// <summary>
-        /// PlayMaker FSMs to install on the built room, each a TextAsset in the
-        /// same bundle holding a document this API's own exporter produced.
+        /// FSMs to install on the built room, each a TextAsset in the same bundle
+        /// holding a document the exporter produced.
         ///
-        /// Neither this nor <see cref="ArrayLists"/> assumes anything about the
-        /// other. A proxy can serve several FSMs, an FSM can address proxies it
-        /// does not own — Blue Prince's own item rig reads inventory lists that
-        /// live on a global object — and either can appear alone. The TARGET is
-        /// what places them; nothing here is paired.
+        /// Independent of <see cref="ArrayLists"/> — either can appear alone, and a
+        /// proxy can serve several FSMs. Each entry's Target is what places it.
         /// </summary>
         public List<FsmDefinition> Fsms { get; set; } = new List<FsmDefinition>();
 
         /// <summary>
-        /// PlayMaker ArrayList proxies to build on the room.
-        ///
-        /// These CANNOT ship in the bundle. `PlayMakerArrayListProxy` is a game
-        /// type absent from an authoring project, and a GameObject list points at
-        /// objects that do not exist until the game runs. So the document names
-        /// its contents and this API resolves them live.
+        /// ArrayList proxies to build on the room. These cannot ship in a bundle — the
+        /// component is a game type and its contents point at objects that only exist
+        /// at runtime — so each document names its contents and the API resolves them
+        /// live.
         /// </summary>
         public List<ArrayListDefinition> ArrayLists { get; set; } = new List<ArrayListDefinition>();
     }
 
     /// <summary>
-    /// One FSM document and where it goes.
-    ///
-    /// The document says what the FSM IS; this says where it BELONGS. Keeping
-    /// them apart is deliberate: the FSM format is a faithful serialisation that
-    /// round-trips byte-identically, and a target baked into it would be
-    /// deployment data riding inside a data format, binding every document to one
-    /// room's hierarchy.
+    /// One FSM document and where it goes. The document says what the FSM is; this
+    /// says where it belongs, so the same document can be reused on another room.
     /// </summary>
     public sealed class FsmDefinition
     {
@@ -505,16 +361,15 @@ namespace BluePrinceAPI
         public string Document { get; set; }
 
         /// <summary>
-        /// Path from the ROOM ROOT to the object that should carry the FSM.
-        /// Empty or "." means the root itself.
+        /// Where the FSM goes. Either a path from the ROOM ROOT — empty or "." meaning
+        /// the root itself — or a reference to something outside the room:
+        /// <c>asset:Full/Path</c>, <c>pool:Pool/Prefab</c> or <c>uobj:Type:name</c>.
         ///
-        /// Relative, not absolute, so it survives the room being renamed and does
-        /// not depend on what the builder happens to call the prefab.
+        /// An external target is re-applied on every scene load, since most such hosts
+        /// are rebuilt with the scene; a room-relative one is installed once.
         ///
-        /// ORDER IS SIGNIFICANT when two FSMs share a target: a `fsmComponent`
-        /// reference encodes `#name#ordinal`, and the ordinal comes from attach
-        /// order. Two same-named FSMs on one object resolve by the order they
-        /// appear here.
+        /// Order matters when two FSMs share a target and a name: references encode an
+        /// ordinal taken from attach order, which is the order they appear here.
         /// </summary>
         public string Target { get; set; }
     }
@@ -528,31 +383,23 @@ namespace BluePrinceAPI
         public string Document { get; set; }
 
         /// <summary>
-        /// Path from the ROOM ROOT to the object that should carry the proxy.
-        /// Empty or "." means the root itself.
+        /// Where the proxy goes — same forms as <see cref="FsmDefinition.Target"/>.
         ///
-        /// A proxy is addressed by its `referenceName` and the object it sits on,
-        /// so an FSM using `UseOwner` needs its proxy on the SAME object. Order
-        /// among proxies does not matter — unlike FSMs, they are found by name
-        /// rather than by position.
+        /// A proxy is addressed by its referenceName and the object it sits on, so an
+        /// FSM using UseOwner needs its proxy on the SAME object. Order does not
+        /// matter here; proxies are found by name rather than by position.
         /// </summary>
         public string Target { get; set; }
     }
 
     /// <summary>
-    /// One door, built from the game's own FSM templates on a hierarchy this API
-    /// constructs.
+    /// Where one door sits on the room. Direction picks the wall;
+    /// <see cref="Inset"/> and <see cref="Offset"/> position it along that wall.
     ///
-    /// THE STRUCTURE IS THE CONTRACT, NOT THE GEOMETRY. The three door FSMs are
-    /// ordinary FsmTemplate assets and attach with SetFsmTemplate to any
-    /// hierarchy of matching shape — including meshes that have never existed in
-    /// the game. PlayMaker resolves its targets by name and position within that
-    /// structure, so what must match is the layout and naming, not the art.
+    /// The door's geometry is not described here — doors are authored content and
+    /// ship inside the room prefab. This record only says where to put one.
     ///
-    /// That is why this type names templates and a mesh source separately: the
-    /// skeleton and the wiring are ours, and only the visuals are borrowed.
-    /// Swapping <see cref="MeshDonorRoom"/> for an asset-bundle mesh later
-    /// changes nothing else.
+    /// Measured stock values for both distances: docs/API-NOTES.md.
     /// </summary>
     public sealed class DoorDefinition
     {
@@ -562,40 +409,23 @@ namespace BluePrinceAPI
         public string Direction { get; set; }
 
         /// <summary>
-        /// Distance from the room's centre to the door, perpendicular to its
-        /// wall. Default 4.326.
+        /// Distance from the room's centre to the door, perpendicular to its wall.
+        /// Default 4.326, the most common stock value — but stock rooms genuinely
+        /// vary, so this is an authoring dimension rather than a constant to match.
         ///
-        /// The stock rooms do NOT agree on one value. Measured over 185 door
-        /// objects, 4.326 is the mode at ~64%, but distinct values recur across
-        /// unrelated rooms - 4.140, 4.523/4.528, 4.828, 4.902/4.935 - which
-        /// reads as a handful of shared wall/door families rather than one
-        /// convention. `Room.RoomSize` is 10.0 on all of them, so it is not a
-        /// room-size effect. `Vestibule`'s N door sits at 2.272, well inside the
-        /// room, and still connects normally.
-        ///
-        /// So this is a real authoring dimension, not a constant to be matched.
-        /// Values past 5 leave the 10x10 footprint entirely and land in the
-        /// neighbouring room; the validator warns, and does not refuse.
-        ///
-        /// Unlike the direction conventions, this number is frame-independent -
-        /// a rotation about Y preserves distance in the XZ plane - so it is the
-        /// one door measurement that means the same thing in every room.
+        /// Past 5 the door leaves the 10x10 footprint and lands in the neighbouring
+        /// room; the validator warns rather than refusing.
         /// </summary>
         public float Inset { get; set; } = 4.326f;
 
         /// <summary>
-        /// Shift along the wall, sideways. Default 0, which centres the door.
+        /// Shift along the wall, sideways. Default 0 centres the door, which is what
+        /// every stock room does; set it to put two doors on one wall, or to line one
+        /// up with off-centre geometry.
         ///
-        /// Positive moves the door TO YOUR RIGHT when you stand in the middle of
-        /// the room and face it - equivalently, clockwise around the room seen
-        /// from above. That holds for all four walls, so a single sign rule
-        /// covers every direction.
-        ///
-        /// No stock room needs this; every door surveyed was centred on its wall
-        /// to within 0.02. It exists so a custom room can put two doors on one
-        /// wall, or line a door up with geometry that is not centred. Past 5 the
-        /// door has left its own wall and is around the corner; the validator
-        /// warns.
+        /// Positive moves the door to your right as you stand in the room facing it —
+        /// the same rule on all four walls. Past 5 it is around the corner and the
+        /// validator warns.
         /// </summary>
         public float Offset { get; set; }
 
@@ -637,9 +467,11 @@ namespace BluePrinceAPI
     }
 
     /// <summary>
-    /// Values for the prefab root's Room component. Wall configuration is what
-    /// makes a room legal at a given grid position, and it is why the same room
-    /// appears in several position pools.
+    /// Values for the prefab root's Room component. Wall configuration is what makes a
+    /// room legal at a given grid position, and it is why the same room appears in
+    /// several position pools.
+    ///
+    /// Stock-room distributions for each field: docs/API-NOTES.md.
     /// </summary>
     public sealed class RoomComponentDefinition
     {
@@ -651,14 +483,10 @@ namespace BluePrinceAPI
         /// <summary>Closed, Door or Window.</summary>
         public string WallNorth { get; set; } = "Closed";
 
-        /// <summary>
-        /// Closed, Door or Window — but in practice Door.
-        ///
-        /// ALL 101 stock rooms declare WallSouth = Door. It is the single
-        /// strongest structural fact in the room census: rooms are authored
-        /// facing one way and rotated into place, so south is the entrance side.
-        /// Anything else is untested territory and the validator says so.
-        /// </summary>
+        /// <summary>Closed, Door or Window — but in practice Door. Every stock room
+        /// declares Door here, because rooms are authored facing one way and rotated
+        /// into place, so south is the entrance side. The validator warns
+        /// otherwise.</summary>
         public string WallSouth { get; set; } = "Door";
 
         public string WallEast { get; set; } = "Closed";

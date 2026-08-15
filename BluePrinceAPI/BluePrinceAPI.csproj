@@ -116,4 +116,16 @@
     The smallest reference set means fewer things that can be subtly wrong.
   -->
 
+  <!--
+    docs/ SHIPS. The XML summaries point at API-NOTES.md by name, so it has to be
+    where a consumer can actually reach it - a pointer to a file that stayed in the
+    repo is a dead reference. deploy.ps1 lists 'docs' as Content for this project and
+    copies it beside the DLL, hash-verified per file.
+  -->
+  <ItemGroup>
+    <None Include="docs\**\*">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+  </ItemGroup>
+
 </Project>

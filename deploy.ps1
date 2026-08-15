@@ -68,9 +68,11 @@ $otherCfg = if ($Configuration -eq 'Debug') { 'Release' } else { 'Debug' }
 #              itself included. Drives the staleness guard.
 # Content    = subfolders of the build output shipped beside the DLL. For
 #              RoomLab that is the AssetBundle, which carries the room manifest
-#              and all its geometry - a room ships as one file.
+#              and all its geometry - a room ships as one file. For BluePrinceAPI
+#              it is docs/, because the XML summaries name API-NOTES.md and a
+#              pointer to a file that stayed in the repo is a dead reference.
 $allProjects = @(
-    [pscustomobject]@{ Name = 'BluePrinceAPI'; SourceDirs = @('BluePrinceAPI');            Content = @() }
+    [pscustomobject]@{ Name = 'BluePrinceAPI'; SourceDirs = @('BluePrinceAPI');            Content = @('docs') }
     [pscustomobject]@{ Name = 'RoomLab';       SourceDirs = @('RoomLab', 'BluePrinceAPI'); Content = @('bundles') }
 )
 
