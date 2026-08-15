@@ -502,6 +502,46 @@ working, not a regression.
 > `--timeout 600` and came back green. Read the log before concluding a hung call did
 > nothing, and raise the timeout rather than the alarm.
 
+#### The file merges — ✅ BUILT 2026-08-15, verified in game
+
+Phases A and B did renames, visibility, deduplication and a namespace split, but merged
+nothing. Four merges followed, chosen by measured coupling rather than by size:
+
+| | | |
+|---|---|---|
+| **M1** | `Json` → private nested inside `FsmExport` | all 14 references were already there; it is the half of the export format that decides byte layout, not a general-purpose writer |
+| **M2** | `FsmParamClassifier` → private statics on `FsmReflect` | one call site; deciding what a field IS and reading it safely are one job. `FsmParam`/`Band`/`Kind` stay public |
+| **M3** | `SceneRefs` + `SceneNameCensus` → `LiveScene` | two answers to one question, sharing every caller, governed by one rule — nothing either holds survives a scene load |
+| **M4** | `ScenePump` → `Plugin.cs` | one reference, `Plugin.Load`'s `AddComponent`; its load-bearing constructor comment now sits beside the injection |
+
+**30 files → 26. Namespace-visible types 50 → 47.**
+
+Verified by the same two instruments as Phase B. The launch log is identical to the
+pre-merge baseline line for line — 0 errors, 21 warnings, `imported 8 FSM(s): 14 state(s),
+42 action(s)`, `joined 525 pool list(s)` — which covers M3 and M4 end to end and M2
+shallowly, since every one of those 42 actions is classified through the folded-in
+`Classify`. `tests/fsm_regression.cs` passed all six checks, `R1: 0 of 12046`.
+
+> **M1 is invisible to the log and R6 is the only thing that tests it.** Nothing in the
+> room pipeline calls `FsmExport` — the pipeline imports, it never exports — so a broken
+> `Json` would have drafted a perfect room and corrupted every document written from the
+> console. R6 returned byte-identity at **83,290 bytes, the identical figure to the
+> pre-merge run**, which is the distinction worth keeping: not that the export round-trips
+> against itself, but that it produces the same bytes it did before the merge.
+
+**Considered and rejected**, each on measured coupling: `FsmGuard` + `FsmIntegrity`
+(different questions, different policy enums, different callers), `ValidationReport` +
+`RoomValidator` (public contract, internal producer — keeping them apart is the right way
+round), `RoomManifests` → `BundleLoader` (would push room knowledge into the generic asset
+loader), `FsmArrays` (four consumers, a genuine shared utility), and the nine large files,
+which each answer one question — size was never the defect.
+
+**Left open by decision:** the FSM mutation surface is five classes — `FsmEdit`,
+`FsmStructure`, `FsmCopy`, `FsmLifecycle`, `FsmCommit`, 1,893 lines — and is the only place
+in `FsmTools` where *"which class do I call?"* is a real question. Merging all five gives an
+unreadable 1,900-line class; merging just `FsmEdit` + `FsmStructure` gives 1,127. Left as
+is, to be fixed with documentation if it is fixed at all.
+
 #### Still not verified, and deliberately so
 
 The **21-case validation suite did not run in either pass**, along with RoomLab's lifecycle
