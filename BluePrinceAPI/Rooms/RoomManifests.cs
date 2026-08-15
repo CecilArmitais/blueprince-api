@@ -13,7 +13,7 @@ namespace BluePrinceAPI
     /// <see cref="RoomDefinition.Parse"/>.
     ///
     /// This was <c>RoomDefinitionLoader</c> until 2026-08-14, a public class with five
-    /// entry points of which one had a caller.
+    /// entry points of which exactly one was ever called from outside it.
     /// </summary>
     internal static class RoomManifests
     {

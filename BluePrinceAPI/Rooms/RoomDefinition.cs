@@ -215,12 +215,17 @@ namespace BluePrinceAPI
         // rather than the job — "map tile" is what it is for, and what these fields
         // are called.
         //
-        // Schema 2 named only `Icon` and found the other seven BY FILENAME
-        // CONVENTION (`foo-n` -> `foo-e`, `foo-n-textless`, ...). That still works
-        // and is still the fallback — see RoomBuilder — because bundles built
-        // against schema 2 depend on it entirely and must keep working untouched.
-        // It is a legacy path, not the intended one: a filename typo degrades it to
-        // the fallback silently, which is exactly what naming these fixes.
+        // Schema 2 named only `Icon` and found the other seven BY FILENAME CONVENTION
+        // (`foo-n` -> `foo-e`, `foo-n-textless`, ...).
+        //
+        // > **CORRECTED 2026-08-15. That resolver is GONE, and this comment claimed
+        // > otherwise.** It said the convention "still works and is still the fallback
+        // > — see RoomBuilder — because bundles built against schema 2 depend on it".
+        // > None of that is true now: RoomBuilder resolves only through
+        // > ExplicitTextureFor, and RoomValidator REFUSES a schema 2 manifest outright
+        // > rather than loading it. The claim survived the schema 3 change because
+        // > nothing checks prose. An author who believed it would ship one texture,
+        // > expect eight, and get blank map tiles.
         //
         // A ROOM NEEDS EIGHT IMAGES to match a stock one. Measured over all 172 engines
         // carrying texture variables: 124 use 8 fully distinct textures, and 675 of 688
@@ -233,10 +238,11 @@ namespace BluePrinceAPI
         // MUST give its cards and map tiles distinct filenames. That is the practical
         // reason these are eight named fields rather than a convention.
         //
-        // FALLBACK for anything left null: a map tile takes its own facing's card, then
-        // the filename convention off Icon, then Icon. Card-first is a sensible
-        // degradation - a scaled titled card beats the wrong facing - not an imitation
-        // of the game, which supplies real art for all eight.
+        // FALLBACK for anything left null: a map tile takes its own facing's CARD, and
+        // that is the whole of it. Card-first is a sensible degradation - a scaled
+        // titled card beats the wrong facing - not an imitation of the game, which
+        // supplies real art for all eight. A card left null resolves to nothing, and
+        // the builder warns that the room will render blank.
         public string CardNorth { get; set; }
         public string CardSouth { get; set; }
         public string CardEast  { get; set; }

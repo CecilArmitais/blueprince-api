@@ -442,19 +442,11 @@ namespace BluePrinceAPI
         }
 
         /// <summary>
-        /// Card texture for one of the engine's eight orientation variables.
+        /// Add the room's RoomTemplate record to the live RoomDatabase, which is what
+        /// makes it findable by name.
         ///
-        /// The game's own art is named by orientation - closet-n, closet-e,
-        /// closet-s, closet-w - so a room whose Icon follows that convention gets
-        /// the rest derived for free: 'firelitcave-n' implies 'firelitcave-e' and
-        /// 'firelitcave-n-textless'. Anything that does not resolve falls back to
-        /// Icon itself, so a room that ships a single texture behaves exactly as it
-        /// did before this existed, and a room that ships four but no textless
-        /// variants gets the titled card in those slots rather than nothing.
-        ///
-        /// Deriving by NAME rather than adding eight manifest fields keeps the
-        /// schema unchanged; the cost is that the textures must still be packed
-        /// into the bundle explicitly, since nothing references them.
+        /// Idempotent: the database is populated on a deferred call, so the room may
+        /// already be registered by the time this runs.
         /// </summary>
         /// <returns>true if a record was added, false if one already existed.</returns>
         public static bool RegisterInDatabase(RoomDefinition def, GameObject engine,
