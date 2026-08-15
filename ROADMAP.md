@@ -498,12 +498,21 @@ working, not a regression.
 > `--timeout 600` and came back green. Read the log before concluding a hung call did
 > nothing, and raise the timeout rather than the alarm.
 
-#### Still not verified
+#### Still not verified, and deliberately so
 
-The **21-case validation suite did not run in either pass** — it needs `example_room`, which
-is not deployed. Phase A moved `RoomValidator`'s two name-count call sites, and while the
-gate ran correctly against `my_room` (no false collision), its *discriminating* power is
-what the suite provides and that remains unexercised.
+The **21-case validation suite did not run in either pass**, along with RoomLab's lifecycle
+test and acceptance checks. All three need `example_room`, which is not deployed. Phase A
+moved `RoomValidator`'s two name-count call sites, so the gate's positive path is confirmed
+— it ran against `my_room` and correctly found no collision — while its *discriminating*
+power is unexercised.
+
+> **`example_room` is hopelessly outdated and is not being refreshed until every planned
+> change has landed** — decided 2026-08-15. It predates several format and pipeline
+> reworks, so re-authoring it now would verify against a moving target and have to be
+> redone after the next change. Sequencing it last is the decision; the gap above is a
+> known, accepted consequence of it, not an outstanding action. The
+> `example_room (exporter-built) is not loaded; skipping the lifecycle test…` line in every
+> launch log is expected output.
 
 #### The problem, measured
 
