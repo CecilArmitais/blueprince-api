@@ -6,22 +6,37 @@ namespace BluePrinceAPI.FsmTools
     /// Which family a field on an FSM object belongs to, and therefore how much
     /// work it is to read, write and serialize.
     ///
-    /// PLACEMENT, settled: this is part of BluePrinceAPI, in its namespace, with
-    /// Fsm/ as an organising folder exactly like Rooms/.
+    /// PLACEMENT — CORRECTED 2026-08-15. This lives in BluePrinceAPI.FsmTools.
     ///
-    /// It briefly lived in a PlayMakerKit namespace on the theory that PlayMaker
-    /// is middleware and the layer should stay portable. That was the wrong call
-    /// and worth recording, because the reasoning is superficially attractive:
-    /// a namespace inside the same assembly buys no portability at all - real
-    /// separability needs its own project - so it carried the cost of a split
-    /// with none of the benefit. Worse, the split was already violated on arrival,
-    /// since FsmCommit and FsmGuard log through BluePrinceAPI.Plugin.
+    /// This comment used to say placement was settled the other way, and to record a
+    /// PlayMakerKit namespace as tried and rejected. THAT REASONING WAS NOT WRONG; it
+    /// answered a different question. It went, in full: a namespace inside one assembly
+    /// buys no portability, real separability needs its own project, so a namespace
+    /// carries the cost of a split with none of the benefit.
     ///
-    /// The documentation split it was copied from (games/_shared vs
-    /// games/&lt;title&gt;) works because those files have different READERS. Code in
-    /// one assembly has one reader. If a second PlayMaker game ever appears,
-    /// extracting this is a real project split, and doing it then with a concrete
-    /// second consumer in hand will produce a better boundary than guessing now.
+    /// All of that still holds. The split happened anyway because it is not being made
+    /// for portability - it is being made for DISCOVERABILITY, and on that question the
+    /// old comment's load-bearing premise had expired:
+    ///
+    ///   "Code in one assembly has one reader."
+    ///
+    /// It has two. PluginInfo is public precisely so third-party mods can declare a
+    /// load-order dependency, so a room-mod author reads this assembly - and separately,
+    /// the Bridge console drives the toolkit through Mono.CSharp, which compiles into a
+    /// dynamic assembly and therefore cannot see `internal`. That is the whole argument:
+    /// every type here MUST stay public for the console, so a namespace is the only
+    /// instrument left for keeping 25 toolkit types out of a room author's way. Before
+    /// the split, typing `BluePrinceAPI.` offered 43 types to someone who needed 11.
+    ///
+    /// The old comment's second objection is simply void here. It noted the split was
+    /// "already violated on arrival, since FsmCommit and FsmGuard log through
+    /// BluePrinceAPI.Plugin" - true of a SIBLING namespace, meaningless for a NESTED one,
+    /// where unqualified `Plugin` resolves by walking up. Nothing needed qualifying.
+    ///
+    /// WHAT IS STILL NOT HAPPENING: the project split. That keeps the trigger the old
+    /// comment gave it - a second PlayMaker game - and the reasoning for waiting is
+    /// unchanged and good: doing it then, with a concrete second consumer in hand, will
+    /// produce a better boundary than guessing now.
     /// </summary>
     public enum FsmParamBand
     {
