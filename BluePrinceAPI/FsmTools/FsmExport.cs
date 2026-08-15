@@ -622,21 +622,6 @@ namespace BluePrinceAPI.FsmTools
 
 
         /// <summary>
-        /// Write a reference plus its copy instruction.
-        ///
-        /// copyTo is ALWAYS emitted, and always null from the exporter. It is
-        /// authoring intent - "when importing this, bring the target along as a copy
-        /// and parent it here, relative to the FSM's owner" - and nothing about the
-        /// live graph can tell us whether an author wants that. Emitting the key
-        /// anyway makes the field discoverable in a format people hand-edit, which is
-        /// worth more than the bytes.
-        ///
-        /// Note the consequence: an import that ACTS on a copyTo references different
-        /// objects than the source did, so its re-export will differ. That is correct
-        /// behaviour, not a round-trip regression - byte-identical is a property of
-        /// bind mode only.
-        /// </summary>
-        /// <summary>
         /// One element of an unbound FsmArray, written by the array's ELEMENT TYPE.
         ///
         /// The elements arrive as a boxed <c>Object[]</c>, so they are unboxed by the
@@ -685,6 +670,21 @@ namespace BluePrinceAPI.FsmTools
             j.EndObj();
         }
 
+        /// <summary>
+        /// Write a reference plus its copy instruction.
+        ///
+        /// copyTo is ALWAYS emitted, and always null from the exporter. It is
+        /// authoring intent - "when importing this, bring the target along as a copy
+        /// and parent it here, relative to the FSM's owner" - and nothing about the
+        /// live graph can tell us whether an author wants that. Emitting the key
+        /// anyway makes the field discoverable in a format people hand-edit, which is
+        /// worth more than the bytes.
+        ///
+        /// Note the consequence: an import that ACTS on a copyTo references different
+        /// objects than the source did, so its re-export will differ. That is correct
+        /// behaviour, not a round-trip regression - byte-identical is a property of
+        /// bind mode only.
+        /// </summary>
         private static void Ref(Json j, string encoded)
         {
             j.Str("ref", encoded);

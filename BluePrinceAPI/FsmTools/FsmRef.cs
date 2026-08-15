@@ -4,50 +4,23 @@ using UnityEngine;
 namespace BluePrinceAPI.FsmTools
 {
     /// <summary>
-    /// Encoding a UnityEngine.Object reference as a stable, resolvable identity.
+    /// Encodes a UnityEngine.Object reference as a stable string an importer can
+    /// resolve later, and resolves one back.
     ///
-    /// ── THE ORDER IS MEASURED, NOT ASSUMED ────────────────────────────────
+    /// <code>
+    /// owner                the FSM's own GameObject
+    /// pool:Pickup/KEY A    a prefab registered with a PathologicalGames pool
+    /// asset:Root/A/B       any object with a transform, by FULL PATH
+    /// uobj:Type:name       an asset with NO transform, by type and name
+    /// unresolved:reason    could not be encoded — never silent
+    /// </code>
     ///
-    /// A census of 3089 live GameObject references decided this:
+    /// The prefix IS the scheme, so resolution dispatches on it and fails precisely
+    /// rather than guessing which interpretation was meant. Paths match in full and an
+    /// ambiguous one is REFUSED rather than resolved to a first match.
     ///
-    ///   43%  are NOT scene objects at all - they are prefab ASSETS (DeadEnd1,
-    ///        KEY D, COMPASS). A transform path for one of these is not ambiguous,
-    ///        it is meaningless.
-    ///   ~30% are the owner or a descendant of it.
-    ///   ~27% are scene objects elsewhere.
-    ///
-    /// Targeting a prefab is a normal, expected thing for this game's item pipeline to
-    /// do, so it is never warned about; the only thing worth reporting is a reference we
-    /// cannot encode at all.
-    ///
-    /// ── SCENE AND ASSET PATHS ARE ONE SCHEME ──────────────────────────────
-    ///
-    /// There used to be a separate `abs:` for scene objects. It was removed 2026-08-13
-    /// and the format BROKE rather than aliasing - documents carrying it must be
-    /// re-exported.
-    ///
-    /// Both encoded the same absolute path and differed only in which population the
-    /// reader searched, and that split disambiguated NOTHING: 375 root-level transforms,
-    /// 375 distinct names, zero collisions. What it did carry was a policy gap - the
-    /// scene reader took the first match while the asset reader refused on more than one.
-    ///
-    /// > **Do not restore the claim that this game has no duplicate sibling names.** An
-    /// > earlier version of this comment said exactly that. Measured: 1428 parents have
-    /// > same-named children, 5108 objects are involved, and it is real content rather
-    /// > than tooling - TERRAIN/EAST SECTOR/_CAMPSITE/.../TREE B MASTER (61) names two
-    /// > objects. Paths are safe at the ROOT, not everywhere, which is why refusal is
-    /// > the policy rather than an edge case.
-    ///
-    /// ── FORMAT ────────────────────────────────────────────────────────────
-    ///
-    ///   owner                     the FSM's own GameObject
-    ///   pool:Pickup/KEY A         a prefab registered with a PathologicalGames pool
-    ///   asset:Root/A/B            any object with a transform, by FULL PATH
-    ///   uobj:&lt;Type&gt;:&lt;name&gt;        an asset with NO transform, by type and name
-    ///   unresolved:&lt;reason&gt;       encodable identity not found - never silent
-    ///
-    /// The prefix IS the scheme, so an importer can dispatch on it and fail
-    /// precisely rather than guessing which interpretation was meant.
+    /// The census behind the scheme, and why there is no leaf-name fallback:
+    /// docs/API-NOTES.md.
     /// </summary>
     public static class FsmRef
     {
@@ -446,49 +419,9 @@ namespace BluePrinceAPI.FsmTools
 
 
         /// <summary>
-        /// Assets matching an encoded identity.
-        ///
-        /// Matches the FULL PATH, not the leaf. Leaf names are heavily duplicated
-        /// among assets - 37 prefabs contain a KEY A SPWN, 56 a TRUNK SPWN - which is
-        /// the opposite of the scene-root population where 377 names were 377
-        /// distinct. Two different populations; measuring one told us nothing about
-        /// the other.
-        ///
-        /// A bare leaf name is still accepted, because JSON written before the path
-        /// fix contains them. It will usually be ambiguous and refused, which is the
-        /// right outcome - but refusing to even look would turn a recoverable file
-        /// into an unreadable one.
-        /// </summary>
-        /// <summary>
-        /// Assets whose FULL PATH equals this identity. Exact matching only.
-        ///
-        /// There is deliberately NO leaf-name fallback. An earlier version matched by
-        /// leaf when the identity contained no slash, meaning to support JSON written
-        /// before paths were encoded - and that guess is what made
-        /// 'DETECTOR SHOVEL' (a prefab ROOT, whose full path IS just its name) collide
-        /// with Workshop/_GAMEPLAY/.../DETECTOR SHOVEL. The identity was precise; the
-        /// fallback threw the precision away.
-        ///
-        /// A fallback that resolves the WRONG object is worse than no resolution: the
-        /// import succeeds and the FSM points somewhere plausible. Better to refuse
-        /// and say so.
-        ///
-        /// The leaf comparison below is a cheap prefilter, not a fallback - it avoids
-        /// building a path string for every one of ~143k transforms.
-        /// </summary>
-        /// <summary>
-        /// A type by full name, cached. Tries Type.GetType first, then every loaded
-        /// assembly - an il2cpp type is often not in the calling assembly's view.
-        ///
-        /// Plain Type.GetType works for every action type measured, so it is tried
-        /// first; the AppDomain walk is the fallback that also succeeds and costs only
-        /// the first lookup per type. Both were verified against
-        /// HutongGames.PlayMaker.Actions.PmtSpawn, which lives in Assembly-CSharp
-        /// DESPITE its PlayMaker namespace - a reminder that guessing the assembly from
-        /// the namespace would be wrong.
-        ///
-        /// FsmImport carried a second copy of this as `ResolveType`, with its own cache
-        /// and no try around Type.GetType, until 2026-08-15. One resolver, one cache.
+        /// An il2cpp type by full name, or null. Tries Type.GetType first, then every
+        /// loaded assembly — an il2cpp type is often not in the calling assembly's
+        /// view. Cached, including misses.
         /// </summary>
         public static Il2CppSystem.Type FindType(string fullName)
         {

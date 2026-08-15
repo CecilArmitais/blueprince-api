@@ -15,6 +15,135 @@ moving those out of the line of sight is how they stop working.
 
 ---
 
+## `FsmReflect`
+
+### `TryReadEnumInt` — why `Unbox<int>()` is not an option
+
+il2cpp requires the boxed type to **be** `Int32`, and a boxed `Space` is not, so it throws
+*"Can't cast object of type Space to type System.Int32"*. That threw on export for every FSM
+carrying an enum — 4,248 of 12,147 in this game.
+
+Unboxing to the raw pointer and reading the payload sidesteps the type check. Every enum
+measured here is Int32-backed (68 distinct types, 0 exceptions), so a 4-byte read is correct —
+and the underlying type is checked rather than assumed, because a byte- or long-backed enum
+would otherwise read neighbouring memory as if it were the value.
+
+### `TryWriteRaw` — why verification re-reads
+
+The verification deliberately re-reads with a fresh `GetValue` rather than inspecting the
+object it just wrote. `bridge/NOTES.md` #95 is the reason: a write into a detached box reports
+success and re-reading that same box confirms it, while the real object never changed.
+Confirming a write by asking the thing you wrote is not verification.
+
+### `GetStateMaxLoopCount`
+
+`MaxLoopCount` is not a declared property on `FsmState`, only a private auto-property backing
+field, so it is reached by reflection both ways. 3,880 states in this game set it.
+
+> `TryWriteRaw`, `TryReadEnumInt` and `GetStateMaxLoopCount` were all **undocumented** until
+> 2026-08-15 — their three `<summary>` blocks had been hoisted off them and stacked above a
+> private field, where C# attributed all three to that field and none to the methods. Found by
+> scanning for `</summary>` immediately followed by `<summary>`.
+
+---
+
+## `FsmRef`
+
+### Why the encoding order is what it is
+
+A census of 3,089 live GameObject references decided it: 43% are not scene objects at all but
+prefab **assets** (`DeadEnd1`, `KEY D`, `COMPASS`) — a transform path for one of those is not
+ambiguous, it is meaningless; ~30% are the owner or a descendant of it; ~27% are scene objects
+elsewhere. Targeting a prefab is normal for this game's item pipeline, so it is never warned
+about. The only thing worth reporting is a reference that cannot be encoded at all.
+
+### Scene and asset paths are one scheme
+
+There used to be a separate `abs:` for scene objects, removed 2026-08-13; documents carrying it
+must be re-exported. Both encoded the same absolute path and differed only in which population
+the reader searched — and that split disambiguated nothing: 375 root-level transforms, 375
+distinct names, zero collisions. What it did carry was a policy gap, the scene reader taking
+the first match while the asset reader refused on more than one.
+
+> **Do not restore the claim that this game has no duplicate sibling names.** An earlier
+> comment said exactly that. Measured: 1,428 parents have same-named children, 5,108 objects
+> are involved, and it is real content rather than tooling —
+> `TERRAIN/EAST SECTOR/_CAMPSITE/.../TREE B MASTER (61)` names two objects. Paths are safe at
+> the **root**, not everywhere, which is why refusal is the policy rather than an edge case.
+
+### No leaf-name fallback, and the collision that settled it
+
+Leaf names are heavily duplicated among assets — 37 prefabs contain a `KEY A SPWN`, 56 a
+`TRUNK SPWN` — the opposite of the scene-root population where 375 names were 375 distinct. Two
+different populations; measuring one told us nothing about the other.
+
+An earlier version matched by leaf when the identity contained no slash, meaning to support
+JSON written before paths were encoded. That guess is what made `DETECTOR SHOVEL` — a prefab
+root, whose full path *is* just its name — collide with
+`Workshop/_GAMEPLAY/.../DETECTOR SHOVEL`. The identity was precise; the fallback threw the
+precision away. A fallback that resolves the **wrong** object is worse than no resolution: the
+import succeeds and the FSM points somewhere plausible.
+
+> Two superseded copies of this reasoning survived as orphaned `<summary>` blocks stacked above
+> `FindType`, documenting a method that had been rewritten beneath them — and contradicting
+> each other, one claiming leaf names were still accepted and the next that they were not.
+> Removed 2026-08-15.
+
+### `FindType`
+
+Plain `Type.GetType` works for every action type measured, so it is tried first; the AppDomain
+walk is the fallback that also succeeds and costs only the first lookup per type. Both were
+verified against `HutongGames.PlayMaker.Actions.PmtSpawn`, which lives in `Assembly-CSharp`
+**despite** its PlayMaker namespace — a reminder that guessing the assembly from the namespace
+would be wrong. Lookups are cached including misses.
+
+`FsmImport` carried a second copy as `ResolveType`, with its own cache and no guard around
+`Type.GetType`, until 2026-08-15.
+
+---
+
+## `RoomApi`
+
+### `DraftSystemReady` — why the API hands you a plain `Action<string>`
+
+Subscribing to a Unity event from a mod requires constructing an Il2Cpp delegate, which drags
+`UnityEngine` and `Il2Cppmscorlib` into a project that otherwise needs neither. Exposing a
+plain `Action<string>` is not a convenience — it is what keeps a room mod free of interop
+references entirely, which is why `RoomLab` compiles against nothing but this API and BepInEx.
+
+### `LoadFromBundle` — why it returns void
+
+Bundle loading is inherently multi-frame on this stack: only the async `AssetBundle` APIs are
+reachable, so there is no point at which a handle could be returned. Rooms are registered once
+the load completes, which is why the call returns immediately and the caller watches the log or
+polls `Rooms`.
+
+The bundle is the unit of distribution — manifest as a TextAsset plus the meshes and textures
+that manifest names — so a room ships as one file with no sidecar.
+
+### `AddImmediately` — why it is not "Add, then apply"
+
+If today's apply has not run yet, it behaves exactly like `Add`: the room is listed and the
+normal daily apply picks it up. That is what stops it registering twice, which would double its
+pool entries and quietly double its draw odds.
+
+### The six activation methods
+
+`Add`, `AddImmediately`, `AddToday` and their `Remove` counterparts are one implementation
+behind two booleans — `SetActive(active, immediate, todayOnly)`. The fourth combination
+(`immediate: false, todayOnly: true`) is unreachable and deliberately not exposed. Collapsing
+the six into one call plus an enum was considered in the 2026-08-14 organisation pass and
+rejected: it would make the unreachable combination unrepresentable rather than merely
+unexposed, at a real cost in discoverability.
+
+### `CountLivePoolEntries` vs `RoomHandle.PoolEntries`
+
+`PoolEntries` records what the API asked for; `CountLivePoolEntries` walks the live lists and
+reports what is actually there. The two disagreeing is the whole point — an add that silently
+did nothing looks identical to a successful one from the caller's side.
+
+---
+
 ## `RoomDefinition`
 
 ### The type

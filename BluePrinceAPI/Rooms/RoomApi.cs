@@ -37,14 +37,13 @@ namespace BluePrinceAPI
         public int PoolEntries { get; internal set; }
 
         /// <summary>
-        /// Whether this room is on the AUTO-APPLY list: the set the API
-        /// re-registers at the start of every day.
+        /// Whether this room is on the auto-apply list — the set re-registered at the
+        /// start of every day.
         ///
-        /// Distinct from <see cref="IsLive"/>. IsActive is the standing
-        /// intention and survives day transitions; IsLive is whether the room is
-        /// registered in the scene right now. A room can be active but not live
-        /// (the day has not applied yet) or live but not active (added with
-        /// AddToday, so it lapses at the next day).
+        /// Distinct from <see cref="IsLive"/>: this is the standing intention and
+        /// survives day transitions, IsLive is whether the room is registered right
+        /// now. A room can be active but not live (today has not applied yet) or live
+        /// but not active (added with AddToday, so it lapses tomorrow).
         /// </summary>
         public bool IsActive { get; internal set; }
 
@@ -61,14 +60,16 @@ namespace BluePrinceAPI
     }
 
     /// <summary>
-    /// The public entry point for custom rooms.
+    /// The entry point for custom rooms. Most mods need one call:
+    /// <see cref="LoadFromBundle"/> in their plugin's Load(), then
+    /// <see cref="Add"/> to make a room draftable.
     ///
-    /// Lifecycle worth understanding before using this: a day transition
-    /// reloads the scene, which destroys everything under __SYSTEM - the engine,
-    /// the RoomDatabase record and all pool memberships. Only the prefab
-    /// survives. So <see cref="Add"/> records an intent, and the API re-applies
-    /// that intent on every scene load for the rest of the session. Callers do
-    /// not need to do anything per-day.
+    /// ONE LIFECYCLE FACT MATTERS. A day transition reloads the scene and destroys
+    /// everything a room needs except its prefab. So <see cref="Add"/> records an
+    /// INTENT, and the API re-applies it on every scene load for the rest of the
+    /// session — there is nothing to do per-day.
+    ///
+    /// Design notes: docs/API-NOTES.md.
     /// </summary>
     public static class RoomApi
     {
@@ -86,31 +87,24 @@ namespace BluePrinceAPI
         public static IReadOnlyList<RoomHandle> Rooms => _rooms;
 
         /// <summary>
-        /// Whether the current scene has a working draft system.
+        /// Whether the current scene has a working draft system. False on the main menu
+        /// and during early load.
         ///
-        /// False on the main menu and during early load. A consumer does not
-        /// need this to call <see cref="Add"/> - registration is deferred
-        /// automatically - but it does need it to know whether a
-        /// <see cref="Validate"/> result is complete or whether the
-        /// scene-dependent checks were skipped.
+        /// You do not need this to call <see cref="Add"/> — registration is deferred
+        /// automatically. You do need it to know whether a <see cref="Validate"/> result
+        /// is complete or whether its scene-dependent checks were skipped.
         /// </summary>
         public static bool IsDraftSystemAvailable => LiveScene.TryResolve(out _, out _);
 
         /// <summary>
-        /// Raised after every scene load in which the draft system is available,
-        /// with the scene name. This is the moment room work is safe.
-        ///
-        /// Exists so a consumer never has to hook SceneManager itself. That is
-        /// not a convenience: subscribing to a Unity event from a mod requires
-        /// constructing an Il2Cpp delegate, which drags UnityEngine and
-        /// Il2Cppmscorlib into a project that otherwise needs neither. Handing
-        /// consumers a plain <see cref="Action{T}"/> keeps a room mod free of
+        /// Raised after every scene load in which the draft system is available, with
+        /// the scene name. This is the moment room work is safe, and subscribing here
+        /// means never hooking SceneManager yourself — which keeps a room mod free of
         /// interop references entirely.
         ///
-        /// Raised AFTER managed rooms are re-applied, so a room added from a
-        /// handler is applied immediately rather than waiting for the next load.
-        /// Exceptions thrown by handlers are caught and logged - one bad
-        /// consumer must not break scene handling for the others.
+        /// Raised AFTER managed rooms are re-applied, so a room added from a handler is
+        /// applied immediately rather than waiting for the next load. Exceptions thrown
+        /// by handlers are caught and logged.
         /// </summary>
         public static event Action<string> DraftSystemReady;
 
@@ -127,11 +121,12 @@ namespace BluePrinceAPI
         }
 
         /// <summary>
-        /// Register a room. Validation must pass, or nothing is created and null
-        /// is returned with the reasons logged.
+        /// Register a room from a definition you already have — the manual counterpart
+        /// to <see cref="LoadFromBundle"/>. Validation must pass, or nothing is created
+        /// and null is returned with the reasons logged.
         ///
-        /// Can be called before a gameplay scene exists; the room is applied on
-        /// the next scene load.
+        /// Safe to call before a gameplay scene exists; the room is applied on the next
+        /// scene load.
         /// </summary>
         public static RoomHandle Load(RoomDefinition definition, bool activate = true)
         {
@@ -227,19 +222,15 @@ namespace BluePrinceAPI
         }
 
         /// <summary>
-        /// Register every room described by a bundle. THE ONLY CALL A MOD NEEDS.
+        /// Register every room described by a bundle. THE ONLY CALL MOST MODS NEED.
         ///
-        /// The bundle is the unit of distribution: it carries the room's manifest
-        /// as a TextAsset plus the meshes and textures that manifest names, so a
-        /// room ships as one file with no sidecar.
+        /// Call it from your plugin's Load(): the earlier the bundle starts, the more
+        /// certainly it is ready before the first gameplay scene.
         ///
-        /// Returns immediately. Bundle loading is inherently multi-frame on this
-        /// stack (only the async AssetBundle APIs work), so rooms are registered
-        /// once the load completes — which is why this returns void rather than a
-        /// handle. Watch the log, or poll <see cref="Rooms"/>.
-        ///
-        /// Call it from your plugin's Load(): the earlier the bundle starts, the
-        /// more certainly it is ready before the first gameplay scene.
+        /// RETURNS IMMEDIATELY, and returns void rather than a handle — bundle loading
+        /// takes several frames, so rooms appear in <see cref="Rooms"/> once it
+        /// completes. Watch the log, or poll. Use <see cref="DraftSystemReady"/> if you
+        /// need a signal.
         /// </summary>
         public static void LoadFromBundle(string bundlePath, bool activate = true)
         {
@@ -361,12 +352,9 @@ namespace BluePrinceAPI
             => SetActive(id, true, patch, immediate: false, todayOnly: false);
 
         /// <summary>
-        /// Put a room on the auto-apply list AND make it draftable right now.
-        ///
-        /// If today's apply has not run yet this behaves exactly like
-        /// <see cref="Add"/> - the room is listed and the normal daily apply
-        /// picks it up. That is what stops it registering twice, which would
-        /// double its pool entries and quietly double its draw odds.
+        /// Put a room on the auto-apply list AND make it draftable right now. If
+        /// today's apply has not run yet, this is exactly <see cref="Add"/> — it will
+        /// never register the room twice.
         /// </summary>
         public static bool AddImmediately(string id, RoomOverride patch = null)
             => SetActive(id, true, patch, immediate: true, todayOnly: false);
@@ -477,13 +465,12 @@ namespace BluePrinceAPI
         }
 
         /// <summary>
-        /// How many picker-list slots this room's engine currently occupies,
-        /// counted by walking the live lists.
+        /// How many picker-list slots this room's engine currently occupies, counted by
+        /// walking the live lists.
         ///
-        /// READ-BACK, not a stored number. PoolEntries records what we asked for;
-        /// this reports what is actually there, and the two disagreeing is the
-        /// whole point - an add that silently did nothing looks identical to a
-        /// successful one from the caller's side.
+        /// A READ-BACK, not a stored number. <see cref="RoomHandle.PoolEntries"/> is
+        /// what the API asked for; this is what is actually there. Compare them to tell
+        /// a silent failure from a success.
         /// </summary>
         public static int CountLivePoolEntries(string id)
         {

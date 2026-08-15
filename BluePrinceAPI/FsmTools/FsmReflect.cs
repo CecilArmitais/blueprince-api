@@ -283,18 +283,14 @@ namespace BluePrinceAPI.FsmTools
         // Classify() below. Folded in 2026-08-15: deciding what a field IS and
         // reading it safely are one job, and splitting them put a type in the
         // namespace that no consumer had reason to name.
+        //
+        // The taxonomy comes from ActionData's own field list, which is the
+        // authoritative enumeration of what PlayMaker can serialize - if a parameter
+        // type is not in there, PlayMaker cannot round-trip it either, so it is not a
+        // gap on our side. Classification is by TYPE NAME, not by field name: field
+        // names are chosen per action and vary; the type is what decides how a value
+        // must be read.
 
-    /// <summary>
-    /// Maps a field's declared type onto <see cref="FsmParamKind"/>.
-    ///
-    /// The taxonomy comes from ActionData's own field list, which is the
-    /// authoritative enumeration of what PlayMaker can serialize - if a parameter
-    /// type is not in there, PlayMaker cannot round-trip it either, so it is not
-    /// a gap on our side.
-    ///
-    /// Classification is by TYPE NAME, not by field name. Field names are chosen
-    /// per action and vary; the type is what decides how a value must be read.
-    /// </summary>
         /// <summary>
         /// Classify one field.
         ///
@@ -465,41 +461,6 @@ namespace BluePrinceAPI.FsmTools
 
         // ── writes ───────────────────────────────────────────────────────────
 
-        /// <summary>
-        /// Write a field and VERIFY through an independent read.
-        ///
-        /// The verification deliberately re-reads with a fresh GetValue rather
-        /// than inspecting the object it just wrote. #95 is the reason: a write
-        /// into a detached box reports success and re-reading that same box
-        /// confirms it, while the real object never changed. Confirming a write
-        /// by asking the thing you wrote is not verification.
-        ///
-        /// Returns false and leaves the field alone if verification does not
-        /// agree - the caller gets a failure rather than a silent no-op, which is
-        /// the failure mode this game produces by default.
-        /// </summary>
-        /// <summary>
-        /// The integer behind a boxed IL2CPP enum.
-        ///
-        /// `Unbox&lt;int&gt;()` does NOT work: il2cpp requires the boxed type to BE
-        /// Int32, and a boxed `Space` is not, so it throws
-        /// "Can't cast object of type Space to type System.Int32". That threw on
-        /// export for every FSM carrying an enum - 4248 of 12147 in this game.
-        ///
-        /// Unboxing to the raw pointer and reading the payload sidesteps the type
-        /// check. Every enum measured here is Int32-backed (68 distinct types, 0
-        /// exceptions), so a 4-byte read is correct - and the underlying type is
-        /// checked rather than assumed, because a byte- or long-backed enum would
-        /// otherwise read neighbouring memory as if it were the value.
-        /// </summary>
-        /// <summary>
-        /// A state's per-state loop guard.
-        ///
-        /// Reached by reflection because PlayMaker exposes NO setter for it - `MaxLoopCount`
-        /// is not a declared property on FsmState, only a private auto-property backing
-        /// field. 3880 states in this game set it, and dropping it silently changes how
-        /// many times a state may re-enter before PlayMaker cuts the loop.
-        /// </summary>
         private static FieldInfo _stateMaxLoop;
 
         private static FieldInfo StateMaxLoopField(FsmStateHolder holder)
@@ -519,6 +480,13 @@ namespace BluePrinceAPI.FsmTools
             public FsmStateHolder(HutongGames.PlayMaker.FsmState state) { State = state; }
         }
 
+        /// <summary>
+        /// A state's per-state loop guard — how many times it may re-enter before
+        /// PlayMaker cuts the loop.
+        ///
+        /// Reached by reflection because PlayMaker exposes no setter for it. Dropping
+        /// it on a round-trip silently changes behaviour, and 3880 states set it.
+        /// </summary>
         public static int GetStateMaxLoopCount(HutongGames.PlayMaker.FsmState state)
         {
             if (state == null) return 0;
@@ -546,6 +514,14 @@ namespace BluePrinceAPI.FsmTools
             catch (System.Exception e) { failure = e.Message; return false; }
         }
 
+        /// <summary>
+        /// The integer behind a boxed IL2CPP enum.
+        ///
+        /// Use this rather than <c>Unbox&lt;int&gt;()</c>, which throws: il2cpp requires
+        /// the boxed type to BE Int32, and a boxed enum is not. Every enum measured
+        /// here is Int32-backed, and the underlying type is checked rather than
+        /// assumed. See docs/API-NOTES.md.
+        /// </summary>
         public static bool TryReadEnumInt(Il2CppSystem.Object boxed, out int value, out string failure)
         {
             value = 0;
@@ -577,6 +553,11 @@ namespace BluePrinceAPI.FsmTools
             return true;
         }
 
+        /// <summary>
+        /// Write a field and VERIFY it through an independent re-read. Returns false
+        /// and leaves the field alone if the read disagrees, so a caller gets a failure
+        /// rather than a silent no-op.
+        /// </summary>
         public static bool TryWriteRaw(Il2CppSystem.Object target, FsmParam param,
                                        Il2CppSystem.Object value, out string failure)
         {

@@ -382,18 +382,6 @@ namespace BluePrinceAPI
         }
 
         /// <summary>
-        /// The rotator a wall configuration normally uses. Surveyed across 102
-        /// templates:
-        ///   0100 (S)      -> Dead End   x28
-        ///   0101 (S+W)    -> Corner     x23
-        ///   0111 (S+E+W)  -> T          x13
-        ///   1100 (N+S)    -> Straight   x10
-        ///   1111 (all)    -> 4way       x8
-        /// Exceptions are few: two 1111 rooms use T, one uses Corner, and one
-        /// 1100 room uses Dead End - which is why a mismatch warns rather than
-        /// errors. Returns null for configurations with no established norm.
-        /// </summary>
-        /// <summary>
         /// POSITIONAL pools restrict which room SHAPES may appear in them.
         ///
         /// Measured across 75 pools by resolving every member back to its
@@ -560,6 +548,18 @@ namespace BluePrinceAPI
         }
 
 
+        /// <summary>
+        /// The rotator a wall configuration normally uses. Surveyed across 102
+        /// templates:
+        ///   0100 (S)      -> Dead End   x28
+        ///   0101 (S+W)    -> Corner     x23
+        ///   0111 (S+E+W)  -> T          x13
+        ///   1100 (N+S)    -> Straight   x10
+        ///   1111 (all)    -> 4way       x8
+        /// Exceptions are few: two 1111 rooms use T, one uses Corner, and one
+        /// 1100 room uses Dead End - which is why a mismatch warns rather than
+        /// errors. Returns null for configurations with no established norm.
+        /// </summary>
         private static string ExpectedRotator(RoomComponentDefinition room)
         {
             switch (WallCode(room))
