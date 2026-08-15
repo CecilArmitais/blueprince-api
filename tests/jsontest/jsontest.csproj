@@ -1,0 +1,41 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Offline harness for BpJson, the span-preserving JSON DOM the Unity FSM editor
+    is built on.
+
+    NOT IN THE SOLUTION, deliberately. It compiles a file out of the Unity project,
+    so a machine that has this repo but not AssetBundleTest would fail to build it,
+    and that must never be able to break the plugin build or a deploy. Run it on
+    demand instead, from this directory:
+
+        cd tests/jsontest ; dotnet run
+
+    BpJson.cs is COMPILED FROM ITS REAL LOCATION, not copied. A copy would drift,
+    and the point of the harness is to test the file the editor actually ships.
+    That is also why BpJson has no UnityEngine dependency: it is the one editor
+    file that can be exercised outside Unity at all.
+  -->
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>jsontest</AssemblyName>
+    <RootNamespace>jsontest</RootNamespace>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="Program.cs" />
+    <Compile Include="$(UnityProjectDir)\Packages\com.cecilarmitais.blueprince-roomtools\Editor\BpJson.cs" />
+  </ItemGroup>
+
+  <!-- The fixture root, handed to the program so it has no path of its own. -->
+  <ItemGroup>
+    <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+      <_Parameter1>UnityProjectDir</_Parameter1>
+      <_Parameter2>$(UnityProjectDir)</_Parameter2>
+    </AssemblyAttribute>
+  </ItemGroup>
+
+</Project>

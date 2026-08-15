@@ -15,6 +15,18 @@
     <GameDir Condition="'$(GameDir)' == ''">C:\Program Files (x86)\Steam\steamapps\common\Blue Prince</GameDir>
     <BepInExRefPath Condition="'$(BepInExRefPath)' == ''">$(GameDir)\BepInEx\core</BepInExRefPath>
     <InteropRefPath Condition="'$(InteropRefPath)' == ''">$(GameDir)\BepInEx\interop</InteropRefPath>
+
+    <!--
+      The Unity authoring project. Used ONLY by tests/jsontest, which compiles the
+      real BpJson.cs out of it rather than a copy - a copy would drift, and the
+      whole point of that harness is to test the file the editor actually ships.
+
+      Nothing in the plugin build touches this, and jsontest is deliberately NOT in
+      the solution, so a machine without the Unity project still builds and deploys
+      normally. Override it the same way as GameDir, with a -p: argument naming
+      UnityProjectDir.
+    -->
+    <UnityProjectDir Condition="'$(UnityProjectDir)' == ''">C:\Users\fako9\Documents\Blue Prince Misc\AssetBundleTest</UnityProjectDir>
   </PropertyGroup>
 
   <PropertyGroup>

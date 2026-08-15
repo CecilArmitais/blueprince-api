@@ -830,7 +830,7 @@ provide.
 > about indentation. That is the whole trick, and it is why this belongs in `BpJson` rather
 > than as string surgery in the GUI.
 
-#### Phase 1 — structural edits in `BpJson`
+#### Phase 1 — structural edits in `BpJson` — ✅ BUILT 2026-08-15
 
 `BpJsonNode` gains pending inserts and removals alongside `Edit`; `Write` learns to emit a
 container that has them. No UI, no FSM knowledge.
@@ -849,6 +849,23 @@ while being wrong:
   returns early on an edited container. Structural edits must **compose with** child edits,
   not shadow them — otherwise renaming a state and adding a state in the same session
   silently drops the rename.
+
+> **BUILT AND GREEN — 29 checks, including all four cases above.** `BpJsonNode` gained
+> `Insert`/`RemoveAt` over a parsed index, and `Write` now copies a container whose
+> membership is unchanged and rebuilds only one that changed. The gap trick worked as
+> designed: a kept entry reuses the separator that originally preceded it, so an
+> irregularly laid-out container keeps its irregularities everywhere except where it
+> actually changed.
+>
+> Two bugs, both found by byte comparison and neither visible to a parse:
+>
+>   - Rebuilding *every* touched container reflowed any container with uneven
+>     whitespace — which is every container holding a multi-line child.
+>   - Emitting only the root's span **dropped the trailing newline** every document ends
+>     with, on any edit. Caught because a value-edit length assertion came out one short.
+>
+> The harness now lives in `tests/jsontest`, compiled against the real `BpJson.cs` rather
+> than a copy, and out of the solution so it cannot break a plugin build.
 
 > **Test this offline, as Phase 4 of the FSM rework did.** `BpJson.cs` has no UnityEngine
 > dependency, so the whole thing runs in a console project with real documents as fixtures

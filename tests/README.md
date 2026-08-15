@@ -6,7 +6,20 @@ imported and read back.
 
 ## Running
 
-The game must be running **and focused** — Unity stops ticking unfocused and the
+**`jsontest` is the exception** — it needs no game and no Unity, and is an ordinary
+console project:
+
+```bash
+dotnet run --project tests/jsontest
+```
+
+It compiles `BpJson.cs` **out of the Unity project rather than copying it**, because a
+copy would drift and the point is to test the file the editor ships. That path comes from
+`UnityProjectDir` in `Directory.Build.props`, overridable with `-p:` like `GameDir`.
+It is deliberately **not in the solution**: it would fail to build on a machine without
+the authoring project, and that must never be able to break the plugin build or a deploy.
+
+Everything else needs the game. The game must be running **and focused** — Unity stops ticking unfocused and the
 main-thread dispatcher stops draining, so a hang here usually means the window lost focus
 rather than that anything is wrong.
 
@@ -29,6 +42,19 @@ the next one runs.
 | file | covers |
 |---|---|
 | `fsm_regression.cs` | FSM export/import round-trip: coverage, proxies, `enabled`, template link, byte-identity control |
+| `jsontest/` | `BpJson`: byte-identical round-trip over 8 real documents, the distinctions a typed model loses, and structural insert/remove |
+
+**Why `jsontest` earns its place.** Byte-identity is a property nothing else in the
+pipeline checks — the exporter copies FSM documents verbatim, so a splicing bug would
+ship silently and only surface as a diff nobody was looking at. And every structural
+failure mode produces a document that still *parses*: a stranded comma, a reflowed
+container, a dropped trailing newline. Parsing the result proves nothing, so the
+assertions are exact text.
+
+It has already earned it twice, both on the same change. Rebuilding a container from one
+representative separator reflowed any container with irregular whitespace; and emitting
+only the root's span dropped the trailing newline every document ends with, on any edit.
+Neither is visible without comparing bytes.
 
 ## Why it looks like this
 

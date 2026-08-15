@@ -1,0 +1,265 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Reflection;
+using BluePrince.RoomTools.Editor;
+
+// BpJson's acceptance criterion, run offline against real documents:
+//
+//     parse -> change nothing -> write  ==  the source, byte for byte
+//
+// Plus the cases that would break a naive tree editor: absent vs null, key order,
+// float spelling, and an edit that must change ONLY what was edited.
+//
+// WHY THIS EXISTS OUTSIDE UNITY. BpJson is the one editor file with no UnityEngine
+// dependency, which makes it the one that can be tested without the editor running.
+// Byte-identity is a property nothing else in the pipeline checks: the exporter
+// copies documents verbatim, so a splicing bug here would ship silently.
+static class Program
+{
+    static int fail = 0;
+
+    static void Main()
+    {
+        var unity = Root();
+        var content = Path.Combine(unity, "Assets", "BundleContent");
+
+        var files = new List<string>();
+        if (Directory.Exists(content)) files.AddRange(Directory.GetFiles(content, "*.json"));
+        files.Add(Path.Combine(unity, "Packages", "com.cecilarmitais.blueprince-roomtools",
+                               "Editor", "FsmCatalogue", "fsm-catalogue.json"));
+        files.Add(Path.Combine(unity, "Bundles", "my_room.manifest.json"));
+
+        if (files.Count == 0)
+        {
+            Console.WriteLine("no fixtures found under " + unity);
+            Console.WriteLine("pass -p:UnityProjectDir=... if the authoring project is elsewhere.");
+            Environment.Exit(2);
+        }
+
+        Console.WriteLine("=== ROUND TRIP: parse -> no edit -> write ===");
+        foreach (var f in files)
+        {
+            if (!File.Exists(f)) { Console.WriteLine($"  SKIP (missing) {Path.GetFileName(f)}"); continue; }
+            var src = File.ReadAllText(f);
+            string err;
+            var root = BpJson.Parse(src, out err);
+            if (root == null) { Bad($"{Path.GetFileName(f)}: PARSE FAILED - {err}"); continue; }
+
+            var back = BpJson.Write(src, root);
+            var ok = back == src;
+            Console.WriteLine($"  {(ok ? "IDENTICAL" : "DIFFERS  ")} {Path.GetFileName(f),-34} {src.Length,7} chars");
+            if (!ok) { fail++; FirstDiff(src, back); }
+        }
+
+        Console.WriteLine();
+        Console.WriteLine("=== THE DISTINCTIONS A TYPED MODEL WOULD LOSE ===");
+
+        var tricky = "{\n  \"absent\": true,\n  \"nulled\": null,\n  \"num\": 7.2500,\n" +
+                     "  \"exp\": 1e-3,\n  \"neg\": -0,\n  \"esc\": \"a\\\"b\\\\c\\u00e9\",\n" +
+                     "  \"z\": [],\n  \"o\": {},\n  \"deep\": [[1,[2,[3]]]]\n}\n";
+        Check("tricky round-trip", tricky);
+        Check("key order", "{\"z\":1,\"a\":2,\"m\":3}");
+
+        {
+            const string s = "{\"n\": 7.2500}";
+            string e;
+            var r = BpJson.Parse(s, out e);
+            var raw = r.Get("n").Raw(s);
+            Expect("number kept verbatim", raw == "7.2500", $"got '{raw}'");
+        }
+        {
+            string e;
+            var r = BpJson.Parse("{\"a\": null}", out e);
+            Expect("null present", r.Get("a") != null && r.Get("a").Kind == BpJsonKind.Null, "");
+            Expect("absent is absent", r.Get("b") == null, "");
+        }
+
+        Console.WriteLine();
+        Console.WriteLine("=== EDITING CHANGES ONLY THE EDITED SPAN ===");
+        {
+            var f = Path.Combine(content, "example_room_relay.json");
+            if (!File.Exists(f)) { Console.WriteLine("  SKIP (no example_room_relay.json)"); }
+            else
+            {
+                var src = File.ReadAllText(f);
+                string e;
+                var root = BpJson.Parse(src, out e);
+                var name = root.Get("name");
+                var before = name.Raw(src);
+                name.Edit = BpJson.Quote("RENAMED");
+                var outp = BpJson.Write(src, root);
+
+                Expect("edit applied", outp.Contains("\"RENAMED\""), "");
+                Expect("length delta is exact",
+                       outp.Length == src.Length - before.Length + "\"RENAMED\"".Length,
+                       $"{src.Length} -> {outp.Length}");
+
+                BpJson.ClearEdits(root);
+                Expect("revert restores the source", BpJson.Write(src, root) == src, "");
+            }
+        }
+
+        Console.WriteLine();
+        Console.WriteLine("=== STRUCTURAL EDITS ===");
+        //
+        // Every case below produces a document that still PARSES when it is wrong, so
+        // parsing is never the assertion - the expected text is.
+
+        // --- comma side: front, middle and back of a laid-out array ---------------
+        const string arr = "{\n  \"a\": [\n    1,\n    2,\n    3\n  ]\n}";
+        Struct("insert at end",   arr, r => r.Get("a").Insert(3, "4"),
+               "{\n  \"a\": [\n    1,\n    2,\n    3,\n    4\n  ]\n}");
+        Struct("insert at front", arr, r => r.Get("a").Insert(0, "0"),
+               "{\n  \"a\": [\n    0,\n    1,\n    2,\n    3\n  ]\n}");
+        Struct("insert in middle", arr, r => r.Get("a").Insert(1, "9"),
+               "{\n  \"a\": [\n    1,\n    9,\n    2,\n    3\n  ]\n}");
+
+        // --- removal, including the case that strands a comma ---------------------
+        Struct("remove middle", arr, r => r.Get("a").RemoveAt(1),
+               "{\n  \"a\": [\n    1,\n    3\n  ]\n}");
+        Struct("remove last",   arr, r => r.Get("a").RemoveAt(2),
+               "{\n  \"a\": [\n    1,\n    2\n  ]\n}");
+        Struct("remove first",  arr, r => r.Get("a").RemoveAt(0),
+               "{\n  \"a\": [\n    2,\n    3\n  ]\n}");
+        Struct("remove every element collapses to []", arr,
+               r => { var a = r.Get("a"); a.RemoveAt(0); a.RemoveAt(1); a.RemoveAt(2); },
+               "{\n  \"a\": []\n}");
+
+        // --- the empty container, which has no interior to copy -------------------
+        Struct("insert into an empty array", "{\n  \"a\": []\n}",
+               r => r.Get("a").Insert(0, "1"),
+               "{\n  \"a\": [\n    1\n  ]\n}");
+        Struct("single-line array stays single-line", "{\"a\": [1]}",
+               r => r.Get("a").Insert(1, "2"),
+               "{\"a\": [1, 2]}");
+
+        // --- objects carry their key in the inserted text -------------------------
+        Struct("insert an object member", "{\n  \"a\": 1,\n  \"b\": 2\n}",
+               r => r.Insert(2, "\"c\": 3"),
+               "{\n  \"a\": 1,\n  \"b\": 2,\n  \"c\": 3\n}");
+        Struct("remove an object member", "{\n  \"a\": 1,\n  \"b\": 2\n}",
+               r => r.RemoveAt(0),
+               "{\n  \"b\": 2\n}");
+
+        // --- structural and value edits on the same container must COMPOSE --------
+        // The failure this guards is the one that looks fine: a container rebuild that
+        // re-emits children from source and silently discards their pending edits.
+        Struct("insert alongside an edited sibling", arr,
+               r => { var a = r.Get("a"); a.Children[0].Edit = "99"; a.Insert(3, "4"); },
+               "{\n  \"a\": [\n    99,\n    2,\n    3,\n    4\n  ]\n}");
+        Struct("remove alongside an edited sibling", arr,
+               r => { var a = r.Get("a"); a.Children[2].Edit = "99"; a.RemoveAt(0); },
+               "{\n  \"a\": [\n    2,\n    99\n  ]\n}");
+
+        Console.WriteLine();
+        Console.WriteLine("=== STRUCTURAL EDIT ON A REAL DOCUMENT ===");
+        {
+            var f = Path.Combine(content, "example_items_fsm.json");
+            if (!File.Exists(f)) Console.WriteLine("  SKIP (no example_items_fsm.json)");
+            else
+            {
+                var src = File.ReadAllText(f);
+                string e;
+                var root = BpJson.Parse(src, out e);
+                var states = root.Get("states");
+                var actions = states.Children[0].Get("actions");
+                var wasCount = actions.Children.Count;
+
+                actions.Insert(actions.Children.Count, "{ \"type\": \"Probe\" }");
+                var outp = BpJson.Write(src, root);
+
+                string e2;
+                var reparsed = BpJson.Parse(outp, out e2);
+                Expect("output re-parses", reparsed != null, e2);
+                if (reparsed != null)
+                {
+                    var n2 = reparsed.Get("states").Children[0].Get("actions").Children.Count;
+                    Expect("one action added", n2 == wasCount + 1, $"{wasCount} -> {n2}");
+                }
+                Expect("grew by exactly the inserted text plus a separator",
+                       outp.Length > src.Length && outp.Length - src.Length < 40,
+                       $"delta {outp.Length - src.Length}");
+
+                // The other 41KB must be untouched: reverting must restore it exactly.
+                BpJson.ClearEdits(root);
+                Expect("revert restores the source byte for byte",
+                       BpJson.Write(src, root) == src, "");
+            }
+        }
+
+        Console.WriteLine();
+        Console.WriteLine(fail == 0 ? "ALL PASS" : $"{fail} FAILURE(S)");
+        Environment.Exit(fail == 0 ? 0 : 1);
+    }
+
+    /// Apply a structural edit and require an exact result, then require that result
+    /// to be valid JSON - a wrong splice usually still parses, so both are needed.
+    static void Struct(string label, string src, Action<BpJsonNode> edit, string expected)
+    {
+        string err;
+        var root = BpJson.Parse(src, out err);
+        if (root == null) { Bad($"{label}: PARSE FAILED - {err}"); return; }
+
+        edit(root);
+        var got = BpJson.Write(src, root);
+
+        if (got != expected)
+        {
+            Console.WriteLine($"  FAIL {label}");
+            Console.WriteLine($"       expected: {expected.Replace("\n", "\\n")}");
+            Console.WriteLine($"       got     : {got.Replace("\n", "\\n")}");
+            fail++;
+            return;
+        }
+
+        string err2;
+        if (BpJson.Parse(got, out err2) == null)
+        {
+            Console.WriteLine($"  FAIL {label} - result does not re-parse: {err2}");
+            fail++;
+            return;
+        }
+        Console.WriteLine($"  ok   {label}");
+    }
+
+    /// The Unity project root, baked in by the csproj so this file holds no path.
+    static string Root()
+    {
+        foreach (var a in Assembly.GetExecutingAssembly()
+                                  .GetCustomAttributes<AssemblyMetadataAttribute>())
+            if (a.Key == "UnityProjectDir") return a.Value;
+        throw new InvalidOperationException("UnityProjectDir was not baked in; build through the csproj.");
+    }
+
+    static void Check(string label, string src)
+    {
+        string err;
+        var root = BpJson.Parse(src, out err);
+        if (root == null) { Bad($"{label}: PARSE FAILED - {err}"); return; }
+        Expect(label, BpJson.Write(src, root) == src, "round trip differs");
+    }
+
+    static void Expect(string label, bool ok, string detail)
+    {
+        Console.WriteLine($"  {(ok ? "ok  " : "FAIL")} {label}{(ok || detail.Length == 0 ? "" : " - " + detail)}");
+        if (!ok) fail++;
+    }
+
+    static void Bad(string m) { Console.WriteLine("  " + m); fail++; }
+
+    static void FirstDiff(string a, string b)
+    {
+        var n = Math.Min(a.Length, b.Length);
+        for (var i = 0; i < n; i++)
+            if (a[i] != b[i])
+            {
+                var from = Math.Max(0, i - 30);
+                Console.WriteLine($"        first difference at {i}:");
+                Console.WriteLine($"          src: ...{a.Substring(from, Math.Min(60, a.Length - from)).Replace("\n", "\\n")}");
+                Console.WriteLine($"          out: ...{b.Substring(from, Math.Min(60, b.Length - from)).Replace("\n", "\\n")}");
+                return;
+            }
+        Console.WriteLine($"        lengths differ: {a.Length} vs {b.Length}");
+    }
+}
