@@ -996,8 +996,55 @@ uses) sits where it belongs.
 > metadata, so the two should be built together for whichever actions get done first rather
 > than growing two parallel tables over the same 354 types.
 
+#### Phase 5 — the generic add retreats to unknown keys — ✅ BUILT 2026-08-15
+
+Phase 2 gave every array the seven raw JSON shapes because nothing schema-aware existed
+yet. Phases 3 and 4 supplied that, which raised the question of whether the raw shapes
+still had a job. **They did not, and on three arrays they were actively harmful.**
+
+> **Every array this format defines holds exactly one kind of element.** Measured over 120
+> live FSMs rather than argued from the writers: 1083 `states`, 802 `events`, 571
+> `variables`, 1402 `transitions`, 3353 `actions` and 999 array-param `items` — **zero**
+> non-objects, and zero missing the key that identifies the shape (`name`, `event`,
+> `type`). Every writer in `FsmExport` opens `j.Obj()` per element unconditionally, so this
+> is structural, not incidental.
+>
+> **The harm is asymmetric, because `FsmImport`'s loops do not agree with each other.**
+> `events` skips an entry with no name and `BuildVariable` returns early without
+> `name`/`type` — a malformed entry there simply vanishes. But `states` has no such guard: a
+> non-object becomes a real `FsmState` with `Name = null`, appended to the array, which
+> nothing can ever name as a transition target. `BuildTransitions` is the same — a real
+> `FsmTransition` with no event and no `ToState`. Both import without a single problem
+> reported. An editor offering "add a string to `states`" was offering to produce a document
+> that is silently broken.
+>
+> **`actions` was already the precedent.** It is the most schema-rigid of the six and has
+> never had a generic add — `AddRow` returns straight into the picker. If the escape hatch
+> mattered on principle, that is the array where it would have mattered most.
+>
+> So the raw shapes are now the `else`, reached only for an array key `BpFsmTemplates` does
+> not recognise — a hand-authored file, or a schema newer than the editor. **This does not
+> narrow the principle below**, which is about keys within an entry, not the type of an
+> element; the Raw text box remains where that one is honoured.
+>
+> **One prediction of mine was wrong and is worth recording.** I had held that array-valued
+> action params were the case keeping the generic add alive, since `items` has no template.
+> The measurement killed it: `WriteParam` writes each element as `j.Obj()` around a wrapper
+> body, so `items` is single-shape too. It is a candidate for a template of its own, not for
+> raw shapes. The first probe that looked for it searched `"kind": "array"` — the flag is
+> actually `"array": true` beside an *element* kind — and returned a confident `0` that meant
+> only that the scan was broken. The re-run carried a positive control (526 flagged params)
+> before its element figures were allowed to mean anything.
+
+Four of the five recognised keys have a single variant, so the "+" now inserts directly
+instead of opening a one-item menu. Only `variables` still asks, and it asks with a flat
+list of the nine value types rather than a `New variable/…` submenu.
+
 #### Explicitly not in scope
 
+- **Adding a key the template omitted, in the tree.** The Raw text box does it. The tree
+  cannot add object members and — since `a0074d2`, the Phase 2 fixup — cannot remove them
+  either, which is what makes that symmetric rather than a trap.
 - **Reordering elements by drag.** Moving a state is expressible with the same gap
   machinery, but the format does not care about order for anything except action sequence,
   and the case for it is unproven. Revisit if authoring a sequenced state proves painful.
