@@ -874,10 +874,21 @@ while being wrong:
 > acceptance criterion here is the same one it already proves: a document opened, modified
 > and re-emitted differs only where the author actually changed something.
 
-#### Phase 2 — generic add and remove in the tree
+#### Phase 2 — generic add and remove in the tree — ✅ BUILT 2026-08-15
 
 Array and object rows gain add/remove affordances. **Still no schema knowledge**: adding to
 an array of unknown shape offers the JSON primitives and an empty object.
+
+> **SCOPE NARROWED, deliberately: arrays get add and remove, objects get remove only.**
+> Adding an object member means inventing a key, and the tree cannot rename a key — so the
+> author would be left with a `newKey` reachable only through the Raw text escape hatch.
+> That is a worse thing to offer than nothing. Key editing is its own change; the FSM
+> format's objects have fixed key sets that Phase 3's templates supply anyway.
+>
+> Compiles clean — verified against Unity directly rather than by inspection, after a
+> forced script compile settled with zero errors. What is NOT verified is the behaviour:
+> clicking the affordances, and whether undo really covers a removal. Both need the editor
+> open in front of someone.
 
 - **Removal reports, it does not refuse.** Deleting a state leaves `toState` strings
   pointing at nothing. That is legal and the game ships 1774 such transitions; the tree
