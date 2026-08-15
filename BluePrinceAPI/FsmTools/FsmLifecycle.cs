@@ -6,31 +6,12 @@ namespace BluePrinceAPI.FsmTools
     /// <summary>
     /// Creating, cloning and destroying whole FSMs.
     ///
-    /// ── CLONE IS A BUILT-IN, NOT SOMETHING WE WRITE ───────────────────────
+    /// Cloning is deep: states, actions and variables all come across as independent
+    /// objects, correctly re-parented onto the new machine.
     ///
-    /// `new Fsm(source, overrideVariables)` is a genuine deep copy - measured by
-    /// pointer identity, not by contents: name, StartState, description, states,
-    /// events and variables all come across, and the states, actions and variable
-    /// set are INDEPENDENT objects. Only one thing is left wrong, and it is the same
-    /// gap as new FsmState(existing): every copied state's Fsm still points at the
-    /// SOURCE machine. Re-parenting that is the whole job here.
-    ///
-    /// This is why Clone does NOT route through a JSON round trip, which was the
-    /// other candidate. A one-call built-in beats a serializer that does not exist
-    /// yet, and it leaves the JSON work an INDEPENDENT reference to check against
-    /// rather than something that shares a fate with clone correctness.
-    ///
-    /// ── WHAT DESTROY HAS TO WORRY ABOUT, MEASURED ─────────────────────────
-    ///
-    /// A census of 12047 live FSMs in this game found ZERO using PlayMaker's
-    /// sub-FSM machinery - no host, no rootFsm pointing elsewhere, no subFsmList
-    /// entries. So tearing down a parent cannot orphan a child HERE. That is a fact
-    /// about this game, not about PlayMaker, so Destroy refuses when it meets one
-    /// rather than guessing: untested is not the same as impossible.
-    ///
-    /// PlayMakerFSM declares its own OnDestroy, so Unity's destroy path runs
-    /// PlayMaker's teardown. The work before it is stopping a running machine and
-    /// clearing anything queued against it.
+    /// <see cref="Destroy"/> REFUSES an FSM using PlayMaker's sub-FSM machinery. No FSM
+    /// in this game does, so that path is untested rather than impossible, and refusing
+    /// is better than guessing. Design notes: docs/API-NOTES.md.
     /// </summary>
     public static class FsmLifecycle
     {

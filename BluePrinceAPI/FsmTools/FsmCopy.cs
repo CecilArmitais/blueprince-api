@@ -7,34 +7,13 @@ namespace BluePrinceAPI.FsmTools
     /// <summary>
     /// Whole-collection read, replace, and copy BETWEEN FSMs.
     ///
-    /// ── WHAT PLAYMAKER ALREADY DOES, MEASURED ─────────────────────────────
+    /// EVERY COPY HERE IS DEEP, and shallow copying is not offered at all. Assigning a
+    /// source state into another FSM's array would compile, run, and leave two machines
+    /// sharing one object — editing either silently edits both. That case is
+    /// unreachable through this type rather than merely discouraged.
     ///
-    /// Most of the deep-copy work is already written; the job here is ownership and
-    /// integrity, not data. Established by probing before any of this was designed:
-    ///
-    ///   new FsmState(existing)   a genuine DEEP copy - actions, transitions and
-    ///                            actionData all come back as INDEPENDENT objects.
-    ///                            But its Fsm back-reference still points at the
-    ///                            SOURCE machine, which is the whole problem.
-    ///
-    ///   CopyActionData(other)    works across FSMs and preserves parameter values.
-    ///                            Leaves Actions empty until LoadActions(), and the
-    ///                            rebuilt actions come back unwired (State null).
-    ///
-    ///   NamedVariable.Clone()    independent copy, name and value preserved.
-    ///
-    ///   ApplyVariableValues()    NOT a copy. It THREW NullReferenceException against
-    ///                            an empty target - it overwrites values across a
-    ///                            MATCHING variable set (template-override semantics)
-    ///                            and cannot introduce variables. Do not reach for it
-    ///                            because the name sounds right.
-    ///
-    /// ── SHALLOW COPY IS THE HAZARD, SO IT IS NOT OFFERED ──────────────────
-    ///
-    /// Assigning a source state into another FSM's array would compile, run, and
-    /// leave two machines sharing one object - editing either silently edits both.
-    /// Every copy here is deep, and the shared-object case is unreachable rather
-    /// than merely discouraged.
+    /// What PlayMaker already provides, and which of its own copy methods do not do
+    /// what their names suggest: docs/API-NOTES.md.
     /// </summary>
     public static class FsmCopy
     {

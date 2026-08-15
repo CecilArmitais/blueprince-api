@@ -46,19 +46,14 @@ namespace BluePrinceAPI.FsmTools
     }
 
     /// <summary>
-    /// Finds everything that refers to a name, so an edit can say what it would
-    /// break BEFORE breaking it.
+    /// Finds everything that refers to a name, so an edit can say what it would break
+    /// BEFORE breaking it.
     ///
-    /// PlayMaker binds by NAME in three places, and none of them is checked at
-    /// runtime:
-    ///   - a transition names its target state as a string
-    ///   - Fsm.StartState names a state as a string
-    ///   - an action parameter with a non-empty NamedVariable.Name is a reference
-    ///     to an FSM variable rather than a literal
-    ///
-    /// Rename or remove one end and the other end keeps a name that resolves to
-    /// nothing. There is no exception; the transition just never fires and the
-    /// parameter silently reads its default.
+    /// PlayMaker binds by NAME in three places and checks none of them at runtime: a
+    /// transition's target state, Fsm.StartState, and any action parameter bound to a
+    /// variable. Rename or remove one end and the other keeps a name resolving to
+    /// nothing — no exception, the transition just never fires and the parameter
+    /// silently reads its default.
     /// </summary>
     public static class FsmIntegrity
     {

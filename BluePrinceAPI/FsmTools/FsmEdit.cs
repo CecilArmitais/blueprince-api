@@ -31,31 +31,23 @@ namespace BluePrinceAPI.FsmTools
     }
 
     /// <summary>
-    /// Reading, writing and replacing the scalar fields of an FSM.
+    /// Reading, writing and replacing the scalar fields of an FSM — start state, state
+    /// and variable names, action parameters.
     ///
-    /// ── TWO RULES THAT APPLY TO EVERY METHOD HERE ──────────────────────────
+    /// TWO RULES HOLD FOR EVERY METHOD HERE, and both are handled for you:
     ///
-    /// 1. AN ACTION-PARAMETER EDIT IS NOT DURABLE UNTIL COMMITTED. Changing a
-    ///    wrapper's Value mutates the live action object, and Fsm.Init rebuilds
-    ///    actions[] from actionData - so an uncommitted edit is discarded by the
-    ///    next init exactly like an uninstalled action. Every method here that
-    ///    touches an action calls FsmCommit for the owning state and reports if
-    ///    that fails. Callers cannot forget, because they are not asked to
-    ///    remember.
+    /// 1. An action-parameter edit is not durable until committed, so every method
+    ///    that touches an action commits for you and reports if that fails.
+    /// 2. A NAME IS A REFERENCE — PlayMaker binds transitions, start states and
+    ///    variable-bound parameters by string, and renaming one end does not update
+    ///    the other or throw; the transition simply never fires. So every rename
+    ///    checks <see cref="FsmIntegrity"/> first and REFUSES by default.
     ///
-    /// 2. A NAME IS A REFERENCE. PlayMaker binds transitions, StartState and
-    ///    variable-bound parameters by string. Renaming one end does not update
-    ///    the other and does not throw - the transition simply never fires. So
-    ///    every rename runs FsmIntegrity first and refuses by default.
-    ///
-    /// ── LITERAL vs REFERENCE ───────────────────────────────────────────────
-    ///
-    /// A NamedVariable with an empty Name holds its own value; with a non-empty
-    /// Name it points at an FSM variable. Both are "the parameter", and swapping
-    /// between them is what <see cref="ReplaceParam"/> and
-    /// <see cref="BindParamToVariable"/> are for. Treating a reference as its
-    /// current value is how a round trip quietly freezes a dynamic parameter into
-    /// a constant.
+    /// LITERAL vs REFERENCE. A parameter with an empty variable name holds its own
+    /// value; with a name, it points at an FSM variable. <see cref="ReplaceParam"/> and
+    /// <see cref="BindParamToVariable"/> swap between the two. Treating a reference as
+    /// its current value is how a round trip quietly freezes a dynamic parameter into a
+    /// constant.
     /// </summary>
     public static class FsmEdit
     {

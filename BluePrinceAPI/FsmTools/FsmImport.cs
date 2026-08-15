@@ -86,64 +86,17 @@ namespace BluePrinceAPI.FsmTools
     /// <summary>
     /// Rebuild an FSM from the JSON <see cref="FsmExport"/> produced.
     ///
-    /// ── THE ORDER IS THE WHOLE DESIGN ─────────────────────────────────────
+    /// IMPORT ALL RELATED DOCUMENTS AS ONE BATCH. FSMs can reference each other, and
+    /// a reference to an FSM that has not been attached yet fails the import rather
+    /// than resolving late — so a mutually-referencing set cannot be installed one at
+    /// a time in any order. <see cref="FromJsonBatch"/> attaches every component
+    /// first, then populates, which makes the order they are given irrelevant.
     ///
-    /// The graph is cyclic - transitions name states that may not exist yet - and
-    /// Fsm.Init destroys hand-installed actions. So the passes are not stylistic:
+    /// ALL OR NOTHING. On any failure every component the batch created is destroyed:
+    /// a half-built FSM looks installed and misbehaves, so the caller gets nothing and
+    /// a list of reasons instead. <see cref="FromJson"/> is a batch of one.
     ///
-    ///   1  create the Fsm and EVERY state by name, so transitions have targets
-    ///   2  events, then transitions and globalTransitions
-    ///   3  variables
-    ///   4  ASSIGN to the component - Fsm.Init runs here and clears actions[]
-    ///   5  install actions and resolve their parameters   &lt;- must be after 4
-    ///   6  SaveActions, or the next Init throws step 5 away
-    ///   7  read back and verify
-    ///
-    /// Steps 4-6 are the ordering trap that has appeared in every phase of this
-    /// work. The importer is the one place it must be impossible to get wrong.
-    ///
-    /// ── AND ONE ORDER ABOVE THAT: RESERVE, THEN POPULATE ──────────────────
-    ///
-    /// FSMs reference each other. `FsmEventTarget.fsmComponent` is a direct
-    /// PlayMakerFSM reference, encoded as &lt;objectRef&gt;#&lt;fsmName&gt;#&lt;ordinal&gt; and
-    /// resolved by walking GetComponents&lt;PlayMakerFSM&gt;() on the target object. If
-    /// the FSM it names has not been attached yet, that lookup does not merely
-    /// return null - it reports a problem, and a problem tears the import down. So
-    /// a set of mutually-referencing FSMs cannot be installed one at a time in ANY
-    /// order, and even a one-way dependency forces the caller to topologically sort
-    /// documents they did not write.
-    ///
-    /// The batch importer therefore runs in two passes across the whole set:
-    ///
-    ///   PASS 1  attach a blank, correctly-NAMED component for every document
-    ///   PASS 2  populate each one
-    ///
-    /// After pass 1 every component is findable by name and ordinal, so pass 2
-    /// resolves references in any direction. Populating replaces the blank Fsm on
-    /// the component that already exists; the COMPONENT identity is what references
-    /// point at, and that never changes, which is why references taken during pass 2
-    /// stay valid.
-    ///
-    /// Ordinals are assigned by attach order, which is batch order. Two documents
-    /// naming the same FSM on the same host land as #0 and #1 in the order given -
-    /// and a `fsmComponent` ref carries the ordinal from the SOURCE game, so it only
-    /// resolves if the destination arrangement matches.
-    ///
-    /// Known limit: `copyTo` creates its objects during pass 2, so one document
-    /// referencing another's copyTo-created object is still order-dependent. No
-    /// measured content does this; it would need a third pass, which is not built
-    /// on speculation.
-    ///
-    /// ── PARTIAL IMPORTS ARE WORSE THAN NONE ───────────────────────────────
-    ///
-    /// A half-built FSM looks installed and misbehaves. On any failure every
-    /// component the batch created is destroyed - the caller gets nothing and a list
-    /// of reasons, rather than something that will fail later somewhere else. A
-    /// single import is a batch of one, so it has always behaved this way.
-    ///
-    /// The parser is System.Text.Json rather than another hand-rolled thing: the
-    /// writer was hand-rolled for output determinism, which is not a concern when
-    /// reading, and parsers are where subtle bugs live.
+    /// The import order that makes this work, and the one known limit: docs/API-NOTES.md.
     /// </summary>
     public static class FsmImport
     {

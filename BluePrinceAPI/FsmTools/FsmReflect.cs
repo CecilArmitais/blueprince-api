@@ -5,40 +5,8 @@ using Il2CppSystem.Reflection;
 namespace BluePrinceAPI.FsmTools
 {
     /// <summary>
-    /// Which family a field on an FSM object belongs to, and therefore how much
-    /// work it is to read, write and serialize.
-    ///
-    /// PLACEMENT — CORRECTED 2026-08-15. This lives in BluePrinceAPI.FsmTools.
-    ///
-    /// This comment used to say placement was settled the other way, and to record a
-    /// PlayMakerKit namespace as tried and rejected. THAT REASONING WAS NOT WRONG; it
-    /// answered a different question. It went, in full: a namespace inside one assembly
-    /// buys no portability, real separability needs its own project, so a namespace
-    /// carries the cost of a split with none of the benefit.
-    ///
-    /// All of that still holds. The split happened anyway because it is not being made
-    /// for portability - it is being made for DISCOVERABILITY, and on that question the
-    /// old comment's load-bearing premise had expired:
-    ///
-    ///   "Code in one assembly has one reader."
-    ///
-    /// It has two. PluginInfo is public precisely so third-party mods can declare a
-    /// load-order dependency, so a room-mod author reads this assembly - and separately,
-    /// the Bridge console drives the toolkit through Mono.CSharp, which compiles into a
-    /// dynamic assembly and therefore cannot see `internal`. That is the whole argument:
-    /// every type here MUST stay public for the console, so a namespace is the only
-    /// instrument left for keeping 25 toolkit types out of a room author's way. Before
-    /// the split, typing `BluePrinceAPI.` offered 43 types to someone who needed 11.
-    ///
-    /// The old comment's second objection is simply void here. It noted the split was
-    /// "already violated on arrival, since FsmCommit and FsmGuard log through
-    /// BluePrinceAPI.Plugin" - true of a SIBLING namespace, meaningless for a NESTED one,
-    /// where unqualified `Plugin` resolves by walking up. Nothing needed qualifying.
-    ///
-    /// WHAT IS STILL NOT HAPPENING: the project split. That keeps the trigger the old
-    /// comment gave it - a second PlayMaker game - and the reasoning for waiting is
-    /// unchanged and good: doing it then, with a concrete second consumer in hand, will
-    /// produce a better boundary than guessing now.
+    /// Which family a field on an FSM object belongs to, and therefore how much work it
+    /// is to read, write and serialize.
     /// </summary>
     public enum FsmParamBand
     {
@@ -145,42 +113,16 @@ namespace BluePrinceAPI.FsmTools
     /// <summary>
     /// Safe field access on IL2CPP objects, for the FSM graph.
     ///
-    /// ── WHY THIS TYPE EXISTS, AND WHY IT REFUSES SOME CONVENIENCES ──────────
+    /// USE THIS RATHER THAN REFLECTING DIRECTLY. IL2CPP reflection produces wrong
+    /// answers that look right, and three separate findings were caused by it: a
+    /// boxed primitive whose ToString() read "True" for every value including the
+    /// false ones, a GetType() that reports the declared type so type-based scans
+    /// match nothing, and a boxed value type that confirms writes which never
+    /// happened.
     ///
-    /// IL2CPP reflection produces WRONG ANSWERS THAT LOOK RIGHT. This is not a
-    /// theoretical hazard; three separate findings in bridge/NOTES.md were caused
-    /// by it, and in each case the wrong value was well-formed and confident:
-    ///
-    ///  1. #94 - ToString() on a boxed primitive returned "True" for all 16 values
-    ///     tested, including the six that were genuinely false. Unbox&lt;T&gt;()
-    ///     matched ground truth on all 16. This produced an entirely wrong
-    ///     pre-state snapshot that was briefly acted on, and was caught only by an
-    ///     unrelated cross-check.
-    ///     => there is deliberately NO ReadAsString here. Ever.
-    ///
-    ///  2. #92 - GetType() returns the DECLARED type, so every action reports
-    ///     "FsmStateAction" and any type-based scan matches nothing. Two scans
-    ///     shipped a plausible hits=0 before a positive control caught it.
-    ///     => GetIl2CppType() everywhere, and classification is by field type.
-    ///
-    ///  3. #95 - a boxed value type is a DETACHED COPY. Writing through the box
-    ///     succeeds, and reading back THROUGH THE SAME BOX confirms the write,
-    ///     while the real object is unchanged. Every success signal fired on a
-    ///     write that did nothing.
-    ///     => raw value writes go through SetValue with a fresh box, and
-    ///        verification re-reads with a FRESH GetValue, never the box we wrote.
-    ///
-    /// ── ONE DISTINCTION WORTH BEING EXPLICIT ABOUT ─────────────────────────
-    ///
-    /// Much of what NOTES.md records is about EVAL - Mono.CSharp compiling against
-    /// il2cpp metadata at runtime - where whole types fail to bind (GameObject's
-    /// members, CS0584 on Animator) and Bridge's own string-coercion layer cannot
-    /// express Unity math types. NONE of that applies to compiled plugin code,
-    /// which references the interop assemblies directly and has real types.
-    ///
-    /// What DOES carry over is everything above: boxing semantics, declared-vs-
-    /// actual type, and the discipline of verifying a write through an independent
-    /// read. Those are properties of IL2CPP, not of the evaluator.
+    /// So there is deliberately no read-as-string here, classification is by field
+    /// type, and every raw write is verified through an independent re-read. The
+    /// findings themselves are in docs/API-NOTES.md.
     /// </summary>
     public static class FsmReflect
     {

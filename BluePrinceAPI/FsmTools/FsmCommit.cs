@@ -30,29 +30,14 @@ namespace BluePrinceAPI.FsmTools
     /// <summary>
     /// The single place that makes an action edit durable.
     ///
-    /// ── THE TRAP THIS EXISTS TO CLOSE ───────────────────────────────────────
+    /// AN ACTION EDIT IS PROVISIONAL UNTIL COMMITTED. A state stores its actions
+    /// twice, live and serialized, and PlayMaker rebuilds the live array from the
+    /// serialized copy on every init — so an uncommitted edit survives until the next
+    /// scene load or clone and is then silently replaced. There is no exception and no
+    /// log line; the state simply stops doing anything.
     ///
-    /// FsmState stores actions TWICE: the live `actions[]` array, and a
-    /// serialized `actionData` blob. Fsm.Init calls LoadActions()
-    /// UNCONDITIONALLY and rebuilds `actions[]` from `actionData`. So any action
-    /// installed by hand is provisional: it works until something re-inits the
-    /// FSM - a clone's Awake, a scene load, a reassignment of PlayMakerFSM.Fsm -
-    /// and is then silently replaced by whatever the blob says.
-    ///
-    /// A freshly constructed FsmState has a non-null but EMPTY actionData, so the
-    /// rebuild produces a zero-length array. The state still enters, Active is
-    /// still true, and nothing happens. There is no exception and no log line.
-    ///
-    /// FsmState.SaveActions() is the inverse of LoadActions and is public and
-    /// functional in a shipped build. Calling it writes `actions[]` back into the
-    /// blob so every later Init reconstructs the right thing.
-    ///
-    /// ── WHY ActionsLoaded IS NOT USED AS A CHECK ────────────────────────────
-    ///
-    /// It derives from `actions != null`, and a zero-length array is non-null, so
-    /// it reads True both before and after a wipe. It looks exactly like the
-    /// guard you want and detects nothing. Verification here compares COUNTS
-    /// instead, which does distinguish the two cases.
+    /// <see cref="FsmEdit"/> and <see cref="FsmStructure"/> commit for you. Call this
+    /// directly only when building a state by hand. Mechanics: docs/API-NOTES.md.
     /// </summary>
     public static class FsmCommit
     {

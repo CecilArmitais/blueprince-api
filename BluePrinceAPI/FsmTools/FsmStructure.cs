@@ -4,32 +4,16 @@ using Il2CppInterop.Runtime.InteropTypes.Arrays;
 namespace BluePrinceAPI.FsmTools
 {
     /// <summary>
-    /// Adding, removing and replacing ELEMENTS of an FSM's collections.
+    /// Adding, removing and replacing ELEMENTS of an FSM's collections — states,
+    /// events, variables, transitions and actions.
     ///
-    /// ── EACH COLLECTION HAS ITS OWN RULE. MEASURED, NOT ASSUMED. ───────────
+    /// Each collection needs different follow-up after an edit, and every method here
+    /// does its own, so callers do not have to remember four rules. The rules
+    /// themselves are in docs/API-NOTES.md.
     ///
-    /// The mechanics are uniform (see FsmArrays) but what has to happen AFTER an
-    /// edit is different for every collection, and generalising from one to another
-    /// produces silent breakage:
-    ///
-    ///   states       GetState/HasState read fsm.states directly. NO re-init.
-    ///                Verified: removing a state made GetState return null at once;
-    ///                adding one made it resolve at once.
-    ///
-    ///   events       HasEvent and FindEvent are FSM-local and correct. GetEvent is
-    ///                NOT - it consults PlayMaker's GLOBAL event registry and still
-    ///                returned a removed event, even after InitEvents(). Never use
-    ///                GetEvent to ask whether an FSM owns an event.
-    ///
-    ///   variables    FsmVariables keeps a cached name index that add and remove BOTH
-    ///                leave stale. Init() rebuilds it and preserves values.
-    ///
-    ///   actions      Live in actions[] AND in the serialized actionData blob. An
-    ///                edit is provisional until FsmCommit persists it, or the next
-    ///                Fsm.Init throws it away.
-    ///
-    /// Every method below therefore ends with the right follow-up for ITS collection,
-    /// so callers do not have to remember four different rules.
+    /// ONE TRAP WORTH KNOWING EVEN SO: never use PlayMaker's `GetEvent` to ask whether
+    /// an FSM owns an event. It consults the GLOBAL event registry and returns events
+    /// this FSM does not have. `HasEvent` and `FindEvent` are FSM-local and correct.
     /// </summary>
     public static class FsmStructure
     {
@@ -217,26 +201,12 @@ namespace BluePrinceAPI.FsmTools
         // ── TRANSITIONS ──────────────────────────────────────────────────────
 
         /// <summary>
-        /// Add a transition. Refuses a target state or event the FSM does not have,
-        /// by default - both produce a transition that never fires, silently.
+        /// Add a transition. Refuses a target state or event the FSM does not have, by
+        /// default — both produce a transition that never fires, silently.
         ///
-        /// ── ToState IS NOT WHAT THE FSM FOLLOWS ─────────────────────────────
-        ///
-        /// `FsmTransition` holds the target twice: `ToState` (+0x18, a name) and
-        /// `ToFsmState` (+0x28, a resolved FsmState). Read off the decompiled binary,
-        /// `Fsm.DoTransition` uses ONLY the reference and gives up when it is null:
-        ///
-        ///     lVar3 = *(transition + 0x28);   // ToFsmState
-        ///     if (lVar3 == 0) return 0;       // no fallback to the name. It just stops.
-        ///
-        /// A freshly constructed FsmTransition has that reference null, and `set_ToState`
-        /// is a plain field store with no side effect - so setting only the name builds a
-        /// transition that is visible everywhere, exports correctly, and CAN NEVER FIRE.
-        /// `Fsm.InitData` would fill it in, but nothing here re-inits the FSM.
-        ///
-        /// This method used to do exactly that, and reported success by the array growing
-        /// by one - a count that is just as true for a dead transition as a live one.
-        /// Both halves are now set, and the verification reads the REFERENCE back.
+        /// Sets BOTH halves of the target. A transition built by hand with only its
+        /// name set is visible everywhere, exports correctly, and can never fire; see
+        /// docs/API-NOTES.md if you are constructing one yourself.
         /// </summary>
         public static FsmEditResult AddTransition(Fsm fsm, FsmState state, string eventName,
                                                   string toState,
@@ -304,38 +274,14 @@ namespace BluePrinceAPI.FsmTools
 
         /// <summary>
         /// Point an EXISTING transition at a different state, found by its event name.
+        /// The transition keeps its own event; only the target changes.
         ///
-        /// NOT remove-then-add. Two transitions on one event leaves which one wins
-        /// undefined, and remove/add reorders the array - PlayMaker evaluates
-        /// transitions in order, so reordering is a behaviour change even when the set
-        /// is identical. This rewrites one field and touches nothing else.
+        /// NOT remove-then-add — PlayMaker evaluates transitions in order, so rebuilding
+        /// one reorders the array and changes behaviour even when the set is identical.
+        /// This rewrites in place.
         ///
-        /// ── A TRANSITION IS STORED TWICE, AND THE STRING IS THE DECORATIVE HALF ──
-        ///
-        /// `FsmTransition` carries `ToState` (a name) AND `ToFsmState` (a resolved
-        /// FsmState reference that `Fsm.InitData` fills in at init). Runtime follows the
-        /// REFERENCE. Writing only the string therefore does nothing at all, and reads
-        /// back perfectly - measured, after shipping exactly that bug:
-        ///
-        ///     ToState    = Cavern Room     <- what we wrote, and what we read back
-        ///     ToFsmState = FsmState 'Tomb' <- what the FSM actually used
-        ///
-        /// So both are written here, and the VERIFICATION below checks the reference
-        /// rather than the string. Re-reading the field you just wrote is not a check.
-        ///
-        /// This is the same shape as the actions/actionData duality FsmCommit exists for -
-        /// a live copy and a second copy that wins - just on a different collection.
-        ///
-        /// NO COMMIT, though. FsmCommit persists actions into the serialized actionData
-        /// blob; transitions have no blob, so once both halves agree there is nothing
-        /// further to persist.
-        ///
-        /// (An earlier version of this comment excused AddTransition from the same
-        /// treatment on the grounds that "init fills the reference in". That was invented,
-        /// not measured, and it was wrong - AddTransition had the identical bug and now
-        /// sets both halves too.)
-        ///
-        /// The transition keeps its own FsmEvent: only the target changes.
+        /// Needs no commit: unlike actions, transitions have no serialized second copy.
+        /// Why both halves of the target are written: docs/API-NOTES.md.
         /// </summary>
         public static FsmEditResult ChangeTransition(Fsm fsm, FsmState state, string eventName,
                                                      string toState,
@@ -560,18 +506,12 @@ namespace BluePrinceAPI.FsmTools
         // ── REPAIR ───────────────────────────────────────────────────────────
 
         /// <summary>
-        /// Re-wire every action to its owning state.
+        /// Re-wire every action to its owning state. Cheap and idempotent.
         ///
-        /// A BARE FsmState.LoadActions() rebuilds actions[] from actionData as NEW
-        /// objects whose State, Fsm and Owner are all null. A full Fsm.Init does wire
-        /// them, so this only bites when LoadActions is called on its own - which is
-        /// exactly what a caller does to verify that an edit persisted.
-        ///
-        /// Unwired actions are not merely untidy: every persist path resolves the
-        /// owning state through action.State, so an edit to one cannot be committed,
-        /// and PmtSpawn-style actions that read Owner would misbehave if the FSM ran.
-        ///
-        /// Cheap and idempotent - safe to call after any reload.
+        /// CALL THIS AFTER A BARE LoadActions(). That rebuilds actions as new objects
+        /// with State, Fsm and Owner all null, and an unwired action cannot be
+        /// committed — which bites exactly when a caller reloads to check that an edit
+        /// persisted. A full Fsm.Init wires them for you.
         /// </summary>
         public static int RewireActions(Fsm fsm)
         {

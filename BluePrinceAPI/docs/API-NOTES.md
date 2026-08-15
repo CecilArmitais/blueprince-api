@@ -1,5 +1,34 @@
 # API notes — the evidence behind the surface
 
+## Why the toolkit lives in `BluePrinceAPI.FsmTools`
+
+**Corrected 2026-08-15.** `FsmParam.cs` used to record a namespace split as tried and
+rejected, on the argument that a namespace inside one assembly buys no portability, real
+separability needs its own project, and so a namespace carries the cost of a split with none
+of the benefit.
+
+That reasoning was not wrong — it answered a different question. The split happened anyway
+because it is not made for portability but for **discoverability**, and on that question the
+old note's load-bearing premise had expired: *"code in one assembly has one reader."*
+
+It has two. `PluginInfo` is public precisely so third-party mods can declare a load-order
+dependency, so a room-mod author reads this assembly — and separately, the Bridge console
+drives the toolkit through Mono.CSharp, which compiles into a dynamic assembly and therefore
+cannot see `internal`. **Every type in `FsmTools` must stay public for the console**, so a
+namespace is the only instrument left for keeping 25 toolkit types out of a room author's way.
+Before the split, typing `BluePrinceAPI.` offered 43 types to someone who needed 11.
+
+The old note's second objection is void under nesting. It held that the split was "already
+violated on arrival, since `FsmCommit` and `FsmGuard` log through `BluePrinceAPI.Plugin`" —
+true of a *sibling* namespace, meaningless for a *nested* one, where unqualified `Plugin`
+resolves by walking up. Nothing needed qualifying.
+
+**The project split is still not happening.** It keeps its stated trigger — a second PlayMaker
+game — and the reasoning for waiting is unchanged: doing it then, with a concrete second
+consumer in hand, produces a better boundary than guessing now.
+
+---
+
 Why the API looks the way it does. This is the material that used to live in XML `<summary>`
 comments and does not belong there: measured censuses, design reasoning, and the record of
 things that were tried and rejected.
@@ -12,6 +41,283 @@ Implementation comments (`//`) inside method bodies are **not** covered by this 
 where they are. Several exist specifically to stop a future edit — `ScenePump`'s constructor
 visibility, `TransformPath.Absolute`'s output format, `RoomBuilder`'s measured constants — and
 moving those out of the line of sight is how they stop working.
+
+---
+
+## `FsmImport` — the order is the whole design
+
+The graph is cyclic (transitions name states that may not exist yet) and `Fsm.Init` destroys
+hand-installed actions, so the passes are not stylistic:
+
+```
+1  create the Fsm and EVERY state by name, so transitions have targets
+2  events, then transitions and globalTransitions
+3  variables
+4  ASSIGN to the component — Fsm.Init runs here and clears actions[]
+5  install actions and resolve their parameters      <- must be after 4
+6  SaveActions, or the next Init throws step 5 away
+7  read back and verify
+```
+
+Steps 4–6 are the ordering trap that appeared in every phase of this work. The importer is the
+one place it must be impossible to get wrong.
+
+### And one order above that: reserve, then populate
+
+FSMs reference each other. `FsmEventTarget.fsmComponent` is a direct `PlayMakerFSM` reference,
+encoded as `<objectRef>#<fsmName>#<ordinal>` and resolved by walking
+`GetComponents<PlayMakerFSM>()` on the target. If the FSM it names has not been attached yet,
+that lookup does not merely return null — it reports a problem, and a problem tears the import
+down. So a set of mutually-referencing FSMs cannot be installed one at a time in **any** order,
+and even a one-way dependency would force the caller to topologically sort documents they did
+not write.
+
+The batch importer runs two passes across the whole set: **pass 1** attaches a blank,
+correctly-named component per document; **pass 2** populates each. After pass 1 every component
+is findable by name and ordinal, so pass 2 resolves references in any direction. Populating
+replaces the blank `Fsm` on a component that already exists — the *component* identity is what
+references point at, and that never changes.
+
+Ordinals are assigned by attach order, which is batch order. Two documents naming the same FSM
+on the same host land as `#0` and `#1` in the order given — and a `fsmComponent` ref carries the
+ordinal from the **source** game, so it only resolves if the destination arrangement matches.
+
+**Known limit:** `copyTo` creates its objects during pass 2, so one document referencing
+another's copyTo-created object is still order-dependent. No measured content does this; it
+would need a third pass, which is not built on speculation.
+
+### Partial imports are worse than none
+
+A half-built FSM looks installed and misbehaves. On any failure every component the batch
+created is destroyed — the caller gets nothing and a list of reasons, rather than something
+that will fail later somewhere else. A single import is a batch of one.
+
+The parser is `System.Text.Json` rather than another hand-rolled thing: the writer was
+hand-rolled for output determinism, which is not a concern when reading, and parsers are where
+subtle bugs live.
+
+## `FsmReflect` — IL2CPP reflection produces wrong answers that look right
+
+Not a theoretical hazard. Three findings in `bridge/NOTES.md` were caused by it, and in each
+case the wrong value was well-formed and confident.
+
+**#94** — `ToString()` on a boxed primitive returned `"True"` for all 16 values tested,
+including the six that were genuinely false. `Unbox<T>()` matched ground truth on all 16. This
+produced an entirely wrong pre-state snapshot that was briefly acted on, caught only by an
+unrelated cross-check. *So there is deliberately no `ReadAsString` here. Ever.*
+
+**#92** — `GetType()` returns the **declared** type, so every action reports `FsmStateAction`
+and any type-based scan matches nothing. Two scans shipped a plausible `hits=0` before a
+positive control caught it. *So `GetIl2CppType()` everywhere, and classification is by field
+type.*
+
+**#95** — a boxed value type is a **detached copy**. Writing through the box succeeds, and
+reading back *through the same box* confirms the write, while the real object is unchanged.
+Every success signal fired on a write that did nothing. *So raw value writes go through
+`SetValue` with a fresh box, and verification re-reads with a fresh `GetValue`.*
+
+### One distinction worth being explicit about
+
+Much of what `NOTES.md` records is about **eval** — Mono.CSharp compiling against il2cpp
+metadata at runtime — where whole types fail to bind (`GameObject`'s members, CS0584 on
+`Animator`) and Bridge's string-coercion layer cannot express Unity math types. **None of that
+applies to compiled plugin code**, which references the interop assemblies directly and has
+real types. What does carry over is everything above: boxing semantics, declared-vs-actual
+type, and verifying a write through an independent read. Those are properties of IL2CPP, not of
+the evaluator.
+
+## `FsmGuard` — why it is a guard and not advice
+
+Editing a running FSM works, and that is the problem: it works well enough to be tempting and
+carries hazards the API cannot see. Testing an edit on a live machine means re-entering a state
+that is already active, which no game does — actions re-run mid-frame, `OnEnter` fires against
+a state that never exited, and any action holding per-entry bookkeeping is now wrong.
+
+The alternative costs nothing. Building on an inactive host produces an identical result:
+`Fsm.Init` runs when `PlayMakerFSM.Fsm` is assigned regardless of active state, so the whole
+graph initialises normally while `Started` stays false and nothing can execute half-configured.
+Authoring on a template is better again, because it is the only route that reaches clones the
+game has not created yet.
+
+So the guard is not conservatism about a risky operation — it is a nudge towards the route that
+is both safer and more useful.
+
+---
+
+## `BundleLoader` — why it is a state machine rather than a function call
+
+Most of the AssetBundle API is unusable on this stack, in two distinct ways:
+
+| call | result |
+|---|---|
+| `LoadFromFile` / `LoadAllAssets` / `LoadAsset` | `MissingMethodException` on `ReadOnlySpan.GetPinnableRef` |
+| `LoadAllAssetsAsync` | `ExecutionEngineException`, "Invalid call to method" |
+| `LoadFromFileAsync` | **works** |
+| `LoadAssetAsync(name)` | **works** |
+| `GetAllAssetNames` | **works** |
+
+`LoadAllAssetsAsync` fails *differently* from the synchronous calls: the method exists but is
+not callable. "It is async so it will work" was assumed once and shipped once; it is not a safe
+generalisation. The only viable sequence is:
+
+```
+LoadFromFileAsync -> wait -> .assetBundle
+    -> GetAllAssetNames
+    -> per name: LoadAssetAsync -> wait -> cache by asset.name
+```
+
+Requests are held in fields because an unreferenced request is silently abandoned — measured,
+not theorised: three load attempts were lost that way before the reference was kept.
+
+Bundle failures are reported in Unity's `Player.log`, **not** the BepInEx log, which is why
+this logs its own outcome at every step rather than leaving a silent gap.
+
+## `RoomOverride` — where the line is
+
+Only the layers the API rebuilds on every scene load can be overridden: the engine, the
+`RoomDatabase` record and pool membership. Geometry cannot be — the prefab is built **once**
+when the room is loaded and then survives every day transition under the inactive holder, so by
+the time an override is supplied the doors, floor and shell already exist as objects.
+
+That is the same persistence split the whole design rests on. Anything rebuilt nightly is
+overridable; anything built once is not.
+
+## `FsmExport` — three things the format refuses to collapse
+
+Each because collapsing it produces a file that imports cleanly and is quietly wrong.
+
+**Literal vs variable.** A parameter with a non-empty `NamedVariable.Name` is a *reference* to
+an FSM variable, not the value it currently holds. Measured: 23,745 of 121,564 single wrappers
+are bound — one in five. Writing the current value would freeze a fifth of every FSM's dynamic
+behaviour while looking perfectly correct.
+
+**Object identity.** 43% of GameObject references point at prefab **assets** rather than scene
+objects, so the scheme prefix is part of the data. See `FsmRef` above.
+
+**Unrecognised fields.** Anything the taxonomy cannot classify is emitted with an explicit
+`unsupported` marker rather than skipped. A missing field is indistinguishable from a field
+that was never there, which is how an exporter loses behaviour silently.
+
+Nested wrappers are real and are handled: `FsmEventTarget` contains an `FsmOwnerDefault` and a
+`PlayMakerFSM`, so parameters are not uniformly flat.
+
+## `FsmArrays`
+
+`Il2CppReferenceArray<T>` has no Insert or Remove because il2cpp arrays are fixed length, so
+every structural edit is "build a new array and assign it". That is dull, identical for states,
+actions, transitions and events, and easy to get subtly wrong by hand — an off-by-one in the
+second copy loop produces an array of the right **length** with one element duplicated and one
+lost, which reads as a corrupted FSM rather than as a bad index.
+
+Out-of-range indices are refused rather than clamped, because clamping turns a caller's
+arithmetic bug into a silently misplaced action.
+
+---
+
+## `FsmStructure` — each collection has its own rule
+
+The mechanics are uniform (see `FsmArrays`) but what has to happen *after* an edit differs per
+collection, and generalising from one to another produces silent breakage. Every method ends
+with the right follow-up for its own collection so callers do not have to remember four rules.
+
+| collection | rule |
+|---|---|
+| `states` | `GetState`/`HasState` read `fsm.states` directly. **No re-init.** Verified: removing a state made `GetState` return null at once; adding one made it resolve at once. |
+| `events` | `HasEvent` and `FindEvent` are FSM-local and correct. **`GetEvent` is not** — it consults PlayMaker's global event registry and still returned a removed event, even after `InitEvents()`. |
+| `variables` | `FsmVariables` keeps a cached name index that add and remove both leave stale. `Init()` rebuilds it and preserves values. |
+| `actions` | Live in `actions[]` **and** in the serialized `actionData` blob. An edit is provisional until `FsmCommit` persists it, or the next `Fsm.Init` throws it away. |
+
+### A transition names its destination twice, and only one is read
+
+`FsmTransition` holds the target twice: `ToState` (+0x18, a name) and `ToFsmState` (+0x28, a
+resolved `FsmState`). Read off the decompiled binary, `Fsm.DoTransition` uses **only** the
+reference and gives up when it is null:
+
+```
+lVar3 = *(transition + 0x28);   // ToFsmState
+if (lVar3 == 0) return 0;       // no fallback to the name. It just stops.
+```
+
+A freshly constructed `FsmTransition` has that reference null, and `set_ToState` is a plain
+field store with no side effect — so setting only the name builds a transition that is visible
+everywhere, exports correctly, and **can never fire**. `Fsm.InitData` would fill it in, but
+nothing in `FsmStructure` re-inits the FSM.
+
+Both `AddTransition` and `ChangeTransition` shipped exactly that bug. Measured after the fact:
+
+```
+ToState    = Cavern Room      <- what we wrote, and what we read back
+ToFsmState = FsmState 'Tomb'  <- what the FSM actually used
+```
+
+Both halves are now written, and verification reads the **reference** rather than the string.
+Re-reading the field you just wrote is not a check.
+
+> An earlier version of this note excused `AddTransition` from the same treatment on the
+> grounds that "init fills the reference in". That was invented, not measured, and it was
+> wrong.
+
+**No commit is needed, though.** `FsmCommit` persists actions into the serialized `actionData`
+blob; transitions have no blob, so once both halves agree there is nothing further to persist.
+
+`ChangeTransition` is deliberately not remove-then-add: two transitions on one event leaves
+which wins undefined, and remove/add reorders the array — PlayMaker evaluates transitions in
+order, so reordering is a behaviour change even when the set is identical.
+
+## `FsmCommit` — the trap it exists to close
+
+`FsmState` stores actions twice: the live `actions[]` array, and a serialized `actionData`
+blob. `Fsm.Init` calls `LoadActions()` **unconditionally** and rebuilds `actions[]` from
+`actionData`. So any action installed by hand is provisional — it works until something
+re-inits the FSM (a clone's Awake, a scene load, a reassignment of `PlayMakerFSM.Fsm`) and is
+then silently replaced by whatever the blob says.
+
+A freshly constructed `FsmState` has a non-null but **empty** `actionData`, so the rebuild
+produces a zero-length array. The state still enters, `Active` is still true, and nothing
+happens. No exception, no log line.
+
+`FsmState.SaveActions()` is the inverse of `LoadActions` and is public and functional in a
+shipped build, so writing `actions[]` back into the blob makes every later `Init` reconstruct
+the right thing.
+
+**Why `ActionsLoaded` is not used as a check.** It derives from `actions != null`, and a
+zero-length array is non-null, so it reads true both before and after a wipe. It looks exactly
+like the guard you want and detects nothing. Verification compares **counts** instead.
+
+## `FsmLifecycle`
+
+**Clone is a built-in.** `new Fsm(source, overrideVariables)` is a genuine deep copy — measured
+by pointer identity, not contents: name, StartState, description, states, events and variables
+all come across, and the states, actions and variable set are independent objects. One thing is
+left wrong, the same gap as `new FsmState(existing)`: every copied state's `Fsm` still points
+at the **source** machine. Re-parenting that is the whole job.
+
+This is why `Clone` does not route through a JSON round trip, which was the other candidate. A
+one-call built-in beats a serializer, and it leaves the JSON work an *independent* reference to
+check against rather than something that shares a fate with clone correctness.
+
+**What `Destroy` has to worry about.** A census of 12,047 live FSMs found **zero** using
+PlayMaker's sub-FSM machinery — no host, no `rootFsm` pointing elsewhere, no `subFsmList`
+entries. So tearing down a parent cannot orphan a child *here*. That is a fact about this game,
+not about PlayMaker, so `Destroy` refuses when it meets one rather than guessing: untested is
+not the same as impossible.
+
+`PlayMakerFSM` declares its own `OnDestroy`, so Unity's destroy path runs PlayMaker's teardown.
+The work before it is stopping a running machine and clearing anything queued against it.
+
+---
+
+## `FsmCopy` — what PlayMaker already does
+
+Most of the deep-copy work is already written; the job here is ownership and integrity, not
+data. Established by probing before any of it was designed:
+
+| call | what it actually does |
+|---|---|
+| `new FsmState(existing)` | a genuine **deep** copy — actions, transitions and actionData all come back independent. But its `Fsm` back-reference still points at the **source** machine, which is the whole problem. |
+| `CopyActionData(other)` | works across FSMs and preserves parameter values. Leaves `Actions` empty until `LoadActions()`, and the rebuilt actions come back unwired (`State` null). |
+| `NamedVariable.Clone()` | independent copy, name and value preserved. |
+| `ApplyVariableValues()` | **not a copy.** It threw `NullReferenceException` against an empty target — it overwrites values across a *matching* variable set (template-override semantics) and cannot introduce variables. Do not reach for it because the name sounds right. |
 
 ---
 

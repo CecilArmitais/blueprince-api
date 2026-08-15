@@ -14,25 +14,13 @@ namespace BluePrinceAPI.FsmTools
     }
 
     /// <summary>
-    /// Whether an FSM is safe to edit right now.
+    /// Whether an FSM is safe to edit right now — it refuses a machine that is
+    /// running, or one whose host is active and could start mid-edit.
     ///
-    /// ── WHY THIS IS A GUARD AND NOT ADVICE ─────────────────────────────────
-    ///
-    /// Editing a RUNNING FSM works, and that is the problem: it works well enough
-    /// to be tempting and carries hazards the API cannot see. Testing an edit on a
-    /// live machine means re-entering a state that is already active, which no
-    /// game does - actions re-run mid-frame, OnEnter fires against a state that
-    /// never exited, and any action holding per-entry bookkeeping is now wrong.
-    ///
-    /// The alternative costs nothing. Building on an inactive host produces an
-    /// identical result: Fsm.Init runs when PlayMakerFSM.Fsm is assigned
-    /// regardless of active state, so the whole graph initialises normally, while
-    /// Started stays false and nothing can execute half-configured. Authoring on
-    /// a template is strictly better again, because it is the only route that
-    /// reaches clones the game has not created yet.
-    ///
-    /// So the guard is not conservatism about a risky operation - it is a nudge
-    /// towards the route that is both safer AND more useful.
+    /// EDIT AN INACTIVE HOST INSTEAD, or better, edit the template. Both produce an
+    /// identical result at no cost, and the template route is the only one that
+    /// reaches clones the game has not created yet. This is a nudge towards the
+    /// better route rather than caution about a risky one — see docs/API-NOTES.md.
     /// </summary>
     public static class FsmGuard
     {

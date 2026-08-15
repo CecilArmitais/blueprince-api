@@ -9,27 +9,15 @@ namespace BluePrinceAPI.FsmTools
     /// <summary>
     /// An FSM as JSON, in a form <see cref="FsmImport"/> can rebuild from.
     ///
-    /// ── REVERSIBILITY BEATS READABILITY WHERE THEY CONFLICT ───────────────
+    /// REVERSIBILITY BEATS READABILITY where they conflict. A parameter bound to a
+    /// variable is written as the REFERENCE, not its current value; object references
+    /// carry their scheme prefix; and anything the taxonomy cannot classify is emitted
+    /// with an explicit "unsupported" marker rather than skipped, so an importer can
+    /// refuse loudly instead of losing behaviour silently.
     ///
-    /// Three things this format refuses to collapse, each because collapsing it
-    /// produces a file that imports cleanly and is quietly wrong:
-    ///
-    ///   LITERAL vs VARIABLE. A parameter with a non-empty NamedVariable.Name is a
-    ///   REFERENCE to an FSM variable, not the value it currently holds. Measured:
-    ///   23745 of 121564 single wrappers are bound - one in five. Writing the
-    ///   current value would freeze a fifth of every FSM's dynamic behaviour while
-    ///   looking perfectly correct.
-    ///
-    ///   OBJECT IDENTITY. See FsmRef: 43% of GameObject references point at prefab
-    ///   ASSETS rather than scene objects, so the scheme prefix is part of the data.
-    ///
-    ///   UNRECOGNISED FIELDS. Anything the taxonomy cannot classify is emitted with
-    ///   an explicit "unsupported" marker rather than skipped. A missing field is
-    ///   indistinguishable from a field that was never there, which is how an
-    ///   exporter loses behaviour silently.
-    ///
-    /// Nested wrappers are real and are handled: FsmEventTarget contains an
-    /// FsmOwnerDefault and a PlayMakerFSM, so parameters are not uniformly flat.
+    /// Export -> import -> export is BYTE-IDENTICAL, which is the acceptance criterion
+    /// the whole format is shaped around. What that costs, and why:
+    /// docs/API-NOTES.md.
     /// </summary>
     public static class FsmExport
     {

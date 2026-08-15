@@ -8,36 +8,13 @@ namespace BluePrinceAPI
     /// <summary>
     /// Loads AssetBundles and caches their contents by asset name.
     ///
-    /// WHY THIS IS A STATE MACHINE RATHER THAN A FUNCTION CALL:
-    /// most of the AssetBundle API is unusable on this stack, in two distinct
-    /// ways, and only a narrow set of calls actually works.
+    /// LOADING IS MULTI-FRAME and there is no synchronous alternative on this stack,
+    /// so <see cref="Load"/> starts a bundle and returns; assets become findable once
+    /// it completes. Use <see cref="AllDone"/> to tell.
     ///
-    /// | call                                    | result                        |
-    /// |-----------------------------------------|-------------------------------|
-    /// | LoadFromFile / LoadAllAssets / LoadAsset| MissingMethodException on     |
-    /// |                                         | ReadOnlySpan.GetPinnableRef   |
-    /// | LoadAllAssetsAsync                      | ExecutionEngineException      |
-    /// |                                         | "Invalid call to method"      |
-    /// | LoadFromFileAsync                       | WORKS                         |
-    /// | LoadAssetAsync(name)                    | WORKS                         |
-    /// | GetAllAssetNames                        | WORKS                         |
-    ///
-    /// Note LoadAllAssetsAsync fails DIFFERENTLY from the synchronous calls: the
-    /// method exists but is not callable. "It is async so it will work" was
-    /// assumed once and shipped once; it is not a safe generalisation.
-    ///
-    /// So the only viable sequence is:
-    ///
-    ///     LoadFromFileAsync -> wait -> .assetBundle
-    ///         -> GetAllAssetNames
-    ///         -> per name: LoadAssetAsync -> wait -> cache by asset.name
-    ///
-    /// Requests are held in fields. An unreferenced request is silently
-    /// abandoned - measured, not theorised: three load attempts were lost that
-    /// way before the reference was kept.
-    ///
-    /// Bundle failures are reported in Unity's Player.log, NOT the BepInEx log,
-    /// so this logs its own outcome at every step rather than leaving a silent gap.
+    /// Bundle failures land in Unity's Player.log rather than the BepInEx log, so this
+    /// logs its own outcome at every step — watch for its lines, not Unity's. Which
+    /// AssetBundle calls are usable here at all: docs/API-NOTES.md.
     /// </summary>
     public static class BundleLoader
     {

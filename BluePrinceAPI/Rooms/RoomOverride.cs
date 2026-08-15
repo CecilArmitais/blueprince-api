@@ -5,23 +5,14 @@ namespace BluePrinceAPI
     /// <summary>
     /// A partial patch over a room's packaged manifest, applied at ACTIVATION.
     ///
-    /// Every field is nullable and means "leave the packaged value alone" when
-    /// unset. A mod that only wants to change draw odds sets
-    /// <see cref="RoomCount"/> and nothing else, rather than restating a room it
-    /// did not author.
+    /// Every field is nullable and means "leave the packaged value alone" when unset,
+    /// so a mod that only wants to change draw odds sets <see cref="RoomCount"/> and
+    /// nothing else rather than restating a room it did not author.
     ///
-    /// WHAT CAN BE OVERRIDDEN, AND WHY THE LINE IS WHERE IT IS
-    ///
-    /// Only the layers the API rebuilds on every scene load: the engine, the
-    /// RoomDatabase record and pool membership. Geometry cannot be overridden -
-    /// the prefab is built ONCE when the room is loaded and then survives every
-    /// day transition under the inactive holder, so by the time an override is
-    /// supplied the doors, floor and shell already exist as objects.
-    ///
-    /// That is not an arbitrary restriction; it is the same persistence split the
-    /// whole design rests on. Anything rebuilt nightly is overridable, anything
-    /// built once is not. If a mod needs different geometry it needs a different
-    /// room.
+    /// ONLY WHAT IS REBUILT NIGHTLY CAN BE OVERRIDDEN — the engine, the database record
+    /// and pool membership. Geometry cannot: the prefab is built once and survives
+    /// every day transition, so by the time an override is supplied the doors and shell
+    /// already exist. A mod that needs different geometry needs a different room.
     /// </summary>
     public sealed class RoomOverride
     {

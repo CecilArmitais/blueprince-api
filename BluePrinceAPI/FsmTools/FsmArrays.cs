@@ -4,19 +4,12 @@ using Il2CppInterop.Runtime.InteropTypes.Arrays;
 namespace BluePrinceAPI.FsmTools
 {
     /// <summary>
-    /// Allocate-copy-assign helpers for the fixed-size arrays PlayMaker stores its
-    /// collections in.
+    /// Insert, append, remove and replace on the fixed-size il2cpp arrays PlayMaker
+    /// stores its collections in. Each returns a NEW array to assign back.
     ///
-    /// `Il2CppReferenceArray&lt;T&gt;` has no Insert or Remove because il2cpp arrays are
-    /// fixed length, so every structural edit is "build a new array and assign it".
-    /// That is dull, identical for states, actions, transitions and events, and easy
-    /// to get subtly wrong by hand - an off-by-one in the second copy loop produces
-    /// an array that is the right LENGTH with one element duplicated and one lost,
-    /// which reads as a corrupted FSM rather than as a bad index.
-    ///
-    /// Index semantics are List-like: an index equal to Length means "append", and
-    /// anything outside [0, Length] is refused rather than clamped. Clamping would
-    /// turn a caller's arithmetic bug into a silently misplaced action.
+    /// Index semantics are List-like: an index equal to Length appends, and anything
+    /// outside [0, Length] is REFUSED rather than clamped — clamping would turn a
+    /// caller's arithmetic bug into a silently misplaced action.
     /// </summary>
     public static class FsmArrays
     {
