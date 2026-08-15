@@ -44,9 +44,9 @@ namespace BluePrinceAPI.FsmTools
     ///    checks <see cref="FsmIntegrity"/> first and REFUSES by default.
     ///
     /// LITERAL vs REFERENCE. A parameter with an empty variable name holds its own
-    /// value; with a name, it points at an FSM variable. <see cref="ReplaceParam"/> and
-    /// <see cref="BindParamToVariable"/> swap between the two. Treating a reference as
-    /// its current value is how a round trip quietly freezes a dynamic parameter into a
+    /// value; with a name, it points at an FSM variable. <c>ReplaceParam</c> and
+    /// <c>BindParamToVariable</c> swap between the two. Treating a reference as its
+    /// current value is how a round trip quietly freezes a dynamic parameter into a
     /// constant.
     /// </summary>
     public static class FsmEdit
