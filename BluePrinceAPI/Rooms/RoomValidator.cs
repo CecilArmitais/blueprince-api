@@ -343,16 +343,6 @@ namespace BluePrinceAPI
             }
         }
 
-        /// <summary>
-        /// The three FSM templates every door is built from.
-        ///
-        /// Checked ONCE for the room rather than once per door, because they are
-        /// no longer per-door values - they are constants, and a room with four
-        /// doors reporting the same missing template four times is noise. A
-        /// missing template is still an ERROR: it leaves the skeleton standing
-        /// with no logic in it, which is a door-shaped object that cannot be
-        /// opened, and the game logs nothing.
-        /// </summary>
         // CheckDoorTemplates / CheckTemplate lived here. They asserted that
         // `doorfsm-new`, `Basic Door B` and `deadendfinder` exist in this build - the
         // three templates the API used when it CONSTRUCTED doors.

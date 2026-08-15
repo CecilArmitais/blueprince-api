@@ -259,6 +259,23 @@ foreach ($item in $plan) {
         $size  = (Get-Item $item.Target).Length
         Write-Host "  DEPLOYED " -ForegroundColor Black -BackgroundColor Green -NoNewline
         Write-Host " $($item.Name).dll  SHA-256 $short  $size bytes"
+
+        # --- The XML doc file, beside its DLL --------------------------------
+        #
+        # A consumer's IDE reads <Assembly>.xml from next to the assembly it is
+        # referencing. Ship the DLL alone and every <summary> in it is invisible.
+        # Not fatal if absent - a Release build or an older props file may not
+        # generate one - so this reports and moves on rather than failing.
+        $xmlSrc = [System.IO.Path]::ChangeExtension($item.Source, '.xml')
+        $xmlTgt = [System.IO.Path]::ChangeExtension($item.Target, '.xml')
+        if (Test-Path $xmlSrc) {
+            Copy-Item $xmlSrc $xmlTgt -Force
+            Write-Host "  DEPLOYED " -ForegroundColor Black -BackgroundColor Green -NoNewline
+            Write-Host " $($item.Name).xml  $((Get-Item $xmlTgt).Length) bytes  (IntelliSense for consumers)"
+        }
+        else {
+            Write-Host "       no $($item.Name).xml in the build output; consumers get no summaries." -ForegroundColor DarkYellow
+        }
     }
 
     # --- Content folders, verified per file -----------------------------------

@@ -45,7 +45,22 @@
          real warnings drown in duplicate-type and version-conflict noise. -->
     <NoWarn>$(NoWarn);CS0436;MSB3277</NoWarn>
 
-    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <!--
+      XML DOCS ARE THE PRODUCT, NOT A BYPRODUCT. A consumer's IDE reads
+      BluePrinceAPI.xml beside the DLL; without it every <summary> in the assembly
+      is invisible to the people they are written for. It was off until
+      2026-08-15, which meant none of them ever reached anyone.
+
+      Turning it on also makes the compiler check <see cref> targets. A cref to a
+      deleted type is silent with docs off - that is how a summary came to
+      reference a MeshDonorRoom field removed months earlier.
+
+      CS1591 (missing comment on a public member) is suppressed: an obvious
+      property does not need prose, and the noise would bury the warnings above.
+      CS1573/CS1572 likewise for partial <param> sets.
+    -->
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);CS1591;CS1573;CS1572</NoWarn>
     <DebugType>portable</DebugType>
     <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
   </PropertyGroup>
