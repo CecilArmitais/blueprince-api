@@ -457,6 +457,324 @@ API makes.
   checks against the real thing and fails with a Problem naming the fix — catalogue for
   discoverability, importer for correctness.
 
+### The API organisation pass — scoped 2026-08-14
+
+**This is a surface rework, not a behaviour change.** No format changes, no runtime
+semantics move, and the manifest is untouched. Every item below is a deletion, a
+visibility change, a rename, or a namespace move. That containment is deliberate: the
+pipeline is verified in game and must stay that way, so nothing here is allowed to need
+re-verification beyond a build and a launch.
+
+#### The problem, measured
+
+One assembly, one flat namespace (`BluePrinceAPI` — the `Rooms/` and `Fsm/` folders carry
+no namespace of their own), 29 files, ~11,600 lines, **43 public types and 6 internal**.
+`Fsm/` is 53% of the code and touches the room pipeline at exactly **four call sites**:
+`RoomFsmInstaller.cs:149, :514, :683` and `PoolAccess.cs:291`.
+
+**The root cause of the flat namespace is that "public" means two different things here
+and never distinguished them** — *"a mod author calls this"* and *"the Bridge console
+needs to reach this."* Mono.CSharp compiles into a dynamic assembly, so `internal` is
+invisible to `eval`; every FSM toolkit type must stay public for the console workflow.
+That makes a namespace the only available lever, not a stylistic preference.
+
+Also found: **seven error conventions** in one assembly (`ValidationReport`,
+`FsmEditResult`, `FsmCommitResult`, `FsmImportResult`/`FsmBatchImportResult`, `bool` +
+`out string`, `bool` + direct logging, bare `null`-means-failure), and four confirmed
+duplicates listed under Phase A4.
+
+> **A census miscount, recorded rather than quietly fixed.** The first pass reported "68
+> public methods with no reference anywhere" and used it to argue for deleting
+> `RoomDefinitionLoader`'s entry points. The regex counted only qualified `Type.Method`
+> call sites, and that class calls itself unqualified — so the entire bundle branch
+> (`FromLoadedBundles` → `FromBundle` → `FromJson`) looked dead when it is the live path.
+> Corrected figure: **38 of 137**. Of the four entry points claimed dead, the conclusion
+> survived for `FromFile` and `FromDirectory` and was wrong for `FromJson` and
+> `FromBundle`. Any future census of this kind must count intra-file
+> unqualified calls, and must discount doc-comment mentions — `RoomApi.Load`'s three
+> apparent internal callers are all prose.
+
+#### What is decided
+
+- **The FSM toolkit moves to `BluePrinceAPI.FsmTools`.** A mod author typing
+  `BluePrinceAPI.` currently gets 43 completions and needs about 11.
+
+  > **`BluePrinceAPI.Fsm` is not available** — inside that namespace every bare `Fsm`
+  > becomes CS0118 against `HutongGames.PlayMaker.Fsm`, which the toolkit uses on nearly
+  > every line. The suffixed form is a constraint, not a style choice.
+
+- **Nothing we name may contain "PlayMaker".** It is HutongGames' trademark; referencing
+  their types (`PlayMakerFSM`, `PlayMakerArrayListProxy`) and naming them in prose is
+  ordinary nominative use, but our own identifiers must not borrow it. Audited: the API
+  assembly is already clean — every occurrence is either one of their types or doc-comment
+  prose. Two private methods in the Unity package are not; see below.
+
+  > `FsmTools` was chosen over `StateMachines` on the author's call: **the stack's
+  > vocabulary is already "FSM" everywhere** — PlayMaker's own types, `BpFsm` and its
+  > `Blue Prince/FSM` menu path, the manifest's `fsms[]` key, the exporter's `fsm_`
+  > document prefix, `FsmDefinition`. `StateMachines` would have been the one layer using
+  > a different word for the same thing. "FSM" is a generic term of art, not a mark.
+
+- **`RoomDefinitionLoader` leaves the public surface entirely.** `FromFile` and
+  `FromDirectory` are deleted; `FromBundle` and `FromLoadedBundles` become internal;
+  `FromJson` moves to **`RoomDefinition.Parse(json)`**.
+
+- **`RoomApi.Load` is kept.** It has zero callers, but it is the back half of the pipeline
+  — validate, build prefab, install FSMs, register, apply — and is not something a
+  consumer could replicate. Deleting the disk loaders is safe *because* `Parse` stays
+  public: `BundleLoader.Load(path)` + `RoomDefinition.Parse(text)` + `RoomApi.Load(def)`
+  is the whole hand-authored workflow in three lines, and that workflow must be
+  documented, since today it is discoverable only by reading a class comment.
+
+#### Phase A — deletions, visibility, duplicates
+
+No format change, no cross-repo cost, nothing downstream. Do this first: it shrinks the
+surface before anything harder touches it.
+
+**A1 — delete the disk-loading branch.** `RoomDefinitionLoader.FromFile` and
+`FromDirectory`. Zero callers; no documentation references them. Removes the assembly's
+**only** `using System.IO`.
+
+**A2 — `RoomDefinition.Parse(json)`.** The body moves verbatim, `JsonSerializerOptions`
+becomes a private static on `RoomDefinition`. `FromBundle` and `FromLoadedBundles` move to
+an internal `RoomManifests`; `FromBundle`'s one distinctive job is setting `SourceBundle`,
+which is itself `internal`, so it was never usable from outside.
+
+**A3 — visibility.**
+
+| type / members | → | why |
+|---|---|---|
+| `RoomFsmInstaller` | internal | build step, called only from `RoomApi` |
+| `Json` | internal | only `FsmExport` uses it |
+| `ScenePump` | internal | see the callout below |
+| `BundleLoader.Load` / `Pump` / `BundleNameForPath` / `LoadedBundleNames` / `TextAssetNames` / `LoadedAssetNames` | internal | pipeline plumbing |
+| `BundleLoader.FindPrefab` / `FindText` / `FindTexture` / `FindMaterial` / `FindMesh` / `HasAsset` | **stay public** | authors shipping their own assets need these |
+
+> **`ScenePump` may be internal, but its `ScenePump(IntPtr)` constructor must stay
+> public.** Settled from `reference/il2cppinterop`, which is **1.5.1** and matches the
+> deployed `Il2CppInterop.Runtime` 1.5.1.0. `ClassInjector.RegisterTypeInIl2Cpp` validates
+> four things — not generic, base not generic, base not sealed, base not an interface —
+> and has **no type-visibility check**; member discovery uses
+> `BindingFlags.Public | NonPublic`, which is why the private `Update()` already works.
+> The one constraint is `ClassInjector.cs:744`,
+> `targetType.GetConstructor(new[] { typeof(IntPtr) })` — the public-only overload. A
+> public constructor on an internal type is ordinary C#, but it looks like an
+> inconsistency, so it needs a comment saying the visibility is load-bearing. A later
+> tidy-up "fixing" it would produce a runtime failure, not a compile error.
+
+**A4 — the four confirmed duplicates.**
+
+| | resolution | call sites |
+|---|---|---|
+| `FsmRef.FindType` / `FsmImport.ResolveType` | identical algorithm, two caches. Delete `ResolveType`; keep `FindType`, which already guards its `Type.GetType` in a try | 2, both inside `FsmImport.cs` |
+| three private `PathOf` / `AbsolutePath` | one internal `TransformPath.Absolute(t)` + `RelativeTo(t, root)`, **guard 32** — the three current limits (32 / 16 / 12) were never individually justified, and a longer guard only costs a longer string before bailing | `FsmRef`, `RoomFsmInstaller`, `RoomDiagnostics` |
+| `SceneRefs.CountSceneObjectsNamed` | a one-line pass-through to `SceneNameCensus.CountNamed`; delete it | `RoomValidator.cs:252`, `:639` |
+| `RoomBuilder.FindMaterial` | rename `ResolveMaterial`. The bundle-then-game layering is correct; only the name shadows `BundleLoader.FindMaterial` | 1, intra-file |
+
+**A5 — stale doc comments.**
+
+- Six `Fsm/` files open with `Phase 1:` … `Phase 6:`. Build-order fossil that tells a
+  reader nothing about what the type owns. Replace.
+- **`ScenePump`'s summary is wrong.** It says *"used only to wait for the draft system to
+  appear"*, but `BundleLoader.Pump()` runs unconditionally every frame for the life of the
+  process, and `DrainPendingBundles` is checked every tick regardless of whether anything
+  is waiting. It is a permanent heartbeat, not a one-shot waiter.
+
+#### Phase B — the namespace split
+
+One commit per item. The namespace move is mechanical but touches every file, so it must
+not be entangled with anything else.
+
+**B1 — 26 types move to `BluePrinceAPI.FsmTools`.** Everything in `Fsm/`.
+**`FsmDefinition` and `ArrayListDefinition` stay in `BluePrinceAPI`** — they are
+`Fsm`-prefixed but they are manifest records, not toolkit. Four call sites gain a `using`.
+
+> **No churn for logging, and this retires the old objection.** `FsmCommit` and `FsmGuard`
+> log through `BluePrinceAPI.Plugin`. From `BluePrinceAPI.FsmTools`, unqualified `Plugin`
+> resolves by walking up the enclosing namespace, so nothing changes — and the coupling
+> that was cited as "the split was already violated on arrival" is not a violation under a
+> nested namespace.
+
+**B2 — correct the placement decision in `FsmParam.cs` in place.** That comment records
+`PlayMakerKit` as tried and rejected, and its reasoning stands **for the question it was
+answering, which was portability**. Two things changed. The split is now for
+discoverability, not separability. And its load-bearing premise — *"code in one assembly
+has one reader"* — is no longer true: `PluginInfo` is public precisely so third-party mods
+can depend on this, so there are two readers, a room-mod author and the console. The
+comment must say what changed rather than be replaced. **This remains a namespace split,
+not a project split**; the project split keeps its stated trigger, a second PlayMaker game.
+
+**B3 — one error channel for the two JSON decoders.** `FsmImport` collects into
+`Problems`; `RoomFsmInstaller` logs straight to `Plugin.Logger`.
+
+**B4 — one `AllOk`.** `FsmCopy.AllOk` and `FsmCommit.AllOk` are the same function over
+different list types.
+
+> **Two items were scoped larger and then cut, both on inspection rather than on cost.**
+>
+> **Merging the four FSM result types into two was dropped as lossy.** `FsmCommitResult`
+> carries `ActionCount` and `SerializedCount`, and the entire point of a commit result is
+> the two numbers agreeing; folding them into a text `After` field discards the thing the
+> caller checks. The four keep their shapes; B4 removes only the redundant helper.
+>
+> **Unifying the two JSON decoders was cut to B3, the error channel alone.** The shared
+> part is small — resolving `{"ref": …}` through `FsmRef`, and reporting failure. The type
+> dispatch genuinely differs: FSM action parameters carry wrappers, enums and arrays,
+> while proxy prefill items are fifteen flat types. A full unification would abstract over
+> two things that only rhyme.
+
+#### The Unity package — two renames
+
+Both private, no external surface.
+
+| file | now | after |
+|---|---|---|
+| `Editor/ExportValidation.cs:385` | `CheckPlayMaker` | `CheckFsms` |
+| `Editor/RoomExporter.cs:566` | `BuildPlayMakerSections` | `BuildFsmSections` |
+
+`games/_shared/playmaker.md` in the research repo is **kept**: the file's subject *is*
+PlayMaker, so the name describes rather than brands, and it ships with nothing. Noted
+because `games/_shared/` is the directory explicitly meant to be portable, so it is the
+filename most likely to travel if any of this is distributed.
+
+#### Deferred
+
+**Regrouping `RoomDefinition`'s 31 flat properties** into `directory{}` / `art{}` /
+`draft{}`. This was argued *for* on the premise that authors hand-edit manifests, and
+**A1 removes that premise** — with the disk loaders gone the manifest is exporter-generated
+and API-consumed, and the author's real interface is the Unity inspector. Regrouping now
+improves a surface almost nobody types into, at the cost of a schema bump, an exporter
+change and a re-export. Cheap today (one bundle exists, `my_room`) and cheap later; revisit
+only if the grouped JSON is wanted for its own sake when debugging.
+
+#### Explicitly not in scope
+
+- **Splitting the assembly in two.** `BluePrinceAPI.FsmTools.dll` would enforce the
+  boundary the namespace only signals, at the cost of a second DLL in the deploy chain.
+  Reserved for the trigger `FsmParam.cs` already names: a second PlayMaker game.
+- **`RoomApi`'s six Add/Remove methods.** They are already one implementation behind two
+  booleans (`SetActive(active, immediate, todayOnly)`) with accurate docs, and the
+  unreachable fourth combination is simply not exposed. An enum would make it
+  unrepresentable rather than merely unexposed, at a real cost in discoverability. Not
+  where the mess is.
+- **Renaming the `Fsm*` types.** "FSM" is a generic term of art and is the vocabulary the
+  whole stack already uses. Only "PlayMaker" is off limits.
+
+### FSM editor — adding and removing elements — scoped 2026-08-14
+
+The tree UI edits values. It cannot add a state, delete an action, or append a transition,
+so any structural change still means editing raw JSON in the text area — which is the one
+thing the editor was built to stop.
+
+**Sequenced after the API organisation pass**, and independent of it: this is Unity-side
+only and touches no API code.
+
+#### The problem is in `BpJson`, not in the UI
+
+`BpJson.Write` splices **replacements**: `Collect` gathers nodes with `Edit != null`, sorts
+by `Start`, and copies source between them. There is no representation for "insert a child"
+or "remove a child".
+
+Insertion is *reachable* today by setting `Edit` on the container — `Collect` already stops
+at an edited container, so its subtree is skipped by design. And because every child can
+reproduce itself verbatim via `Raw(src)`, the elements survive byte-for-byte.
+
+**What does not survive is the whitespace between them.** Rebuilding a container means
+choosing new separators, so adding one action to a state reformats that state's whole
+`actions` array. On `example_room`'s item rig — 41 KB, a few thousand nodes — that is a
+large diff for a one-element change, and it breaks the property the span design exists to
+provide.
+
+> **The fix is that the gaps are already in the source, and copying one is free.** The text
+> between `Children[i].End` and `Children[i+1].Start` is the comma plus the document's own
+> indentation. Reusing an existing gap verbatim as the separator for a new element makes an
+> inserted node inherit the surrounding formatting without the writer knowing anything
+> about indentation. That is the whole trick, and it is why this belongs in `BpJson` rather
+> than as string surgery in the GUI.
+
+#### Phase 1 — structural edits in `BpJson`
+
+`BpJsonNode` gains pending inserts and removals alongside `Edit`; `Write` learns to emit a
+container that has them. No UI, no FSM knowledge.
+
+Four cases that must be got right, each of which produces a document that still parses
+while being wrong:
+
+- **Insert position and comma side.** At index 0 the separator follows the new element; at
+  the end it precedes it. A single "always append a comma" rule yields a trailing comma,
+  which our own parser accepts and a strict one does not.
+- **The empty container.** `[]` has no child spans and no gap to copy, so the only anchors
+  are the brackets themselves and the container's own line indentation.
+- **Removing the last element.** Must collapse to `[]`, not leave `[\n\n  ]` or a stranded
+  comma.
+- **A container that is structurally edited AND has an edited child.** `Collect` currently
+  returns early on an edited container. Structural edits must **compose with** child edits,
+  not shadow them — otherwise renaming a state and adding a state in the same session
+  silently drops the rename.
+
+> **Test this offline, as Phase 4 of the FSM rework did.** `BpJson.cs` has no UnityEngine
+> dependency, so the whole thing runs in a console project with real documents as fixtures
+> and byte-identity as the assertion. That harness currently lives in a session scratchpad
+> and gets cleaned; **give it a real home in the package before starting**, because the
+> acceptance criterion here is the same one it already proves: a document opened, modified
+> and re-emitted differs only where the author actually changed something.
+
+#### Phase 2 — generic add and remove in the tree
+
+Array and object rows gain add/remove affordances. **Still no schema knowledge**: adding to
+an array of unknown shape offers the JSON primitives and an empty object.
+
+- **Removal reports, it does not refuse.** Deleting a state leaves `toState` strings
+  pointing at nothing. That is legal and the game ships 1774 such transitions; the tree
+  already shows an unmatched `toState` as `(not in this document)` rather than rewriting
+  it. Deletion follows the same position — warn, never block, never silently repair.
+- **Deletion must be undoable.** A foldout row that removes a state and its forty actions
+  is a large destructive click. Edits already write back through the serialized property,
+  so Unity's undo should cover it — that is a requirement to verify, not an assumption.
+
+#### Phase 3 — templates for named levels
+
+The third table of the same kind the tree already has. `Choices` maps a field to the array
+that declares its options; `IdentifyingKeys` names the fields that label a row; both live in
+one place because both are FSM knowledge. **`Templates` maps an array name to the skeleton
+inserted when you add to it.**
+
+**`FsmExport`'s writers are the authority for every key set** — they define the format, and
+export → import → export byte-identity is the existing test. `states` comes out of
+`WriteStates` exactly: `name`, `description`, `isSequence`, `maxLoopCount`, `colorIndex`,
+`transitions: []`, `actions: []`. `transitions`, `events` and `variables` take theirs from
+the matching writers.
+
+> **A template is a starting point, never a schema gate.** The same rule the descriptor
+> overlay carries — *control order and grouping, never membership* — applies here in its
+> other direction: an author must remain able to add a key the template omitted and remove
+> one it included. This format distinguishes absent from null from a value, and a template
+> that hardened into a required key set would erase that distinction at the point of
+> authoring.
+
+#### Phase 4 — the action picker
+
+Adding to an `actions` array needs a type before it can produce fields, so this one is a
+picker rather than a template. **The data already exists**: `fsm-catalogue.json` carries
+354 action types, each with its field list, `required` flags, and a `uses` count — so the
+picker can be ordered by real frequency rather than alphabetically, and `SendEvent` (20,483
+uses) sits where it belongs.
+
+> **This is where the deferred descriptor overlay becomes load-bearing.** Phase 4 of the FSM
+> authoring rework left ordering, grouping, Advanced sections and paraphrased tooltips
+> unstarted, to be written action by action. An action picker wants the same per-type
+> metadata, so the two should be built together for whichever actions get done first rather
+> than growing two parallel tables over the same 354 types.
+
+#### Explicitly not in scope
+
+- **Reordering elements by drag.** Moving a state is expressible with the same gap
+  machinery, but the format does not care about order for anything except action sequence,
+  and the case for it is unproven. Revisit if authoring a sequenced state proves painful.
+- **Refusing structurally invalid documents.** The editor's job is to let an author write
+  what they mean; `FsmImport` already reports what the game rejects, against the real build
+  rather than a catalogue that can go stale.
+
 ### The room component refactor — decided 2026-08-09
 
 `BpRoom` grew field by field and its inspector now reflects that. The changes below are
