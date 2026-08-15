@@ -132,8 +132,8 @@ for (int i = 0; i < all.Length; i++)
         for (int a = 0; acts != null && a < acts.Length && !bad; a++)
         {
             if (acts[a] == null) continue;
-            BluePrinceAPI.FsmParam[] fl = null;
-            try { fl = BluePrinceAPI.FsmReflect.Fields(acts[a]); } catch (System.Exception) { continue; }
+            BluePrinceAPI.FsmTools.FsmParam[] fl = null;
+            try { fl = BluePrinceAPI.FsmTools.FsmReflect.Fields(acts[a]); } catch (System.Exception) { continue; }
             for (int fi = 0; fl != null && fi < fl.Length; fi++)
                 if (badKinds.Contains(fl[fi].Kind.ToString())) bad = true;
         }
@@ -176,7 +176,7 @@ if (host != null)
     {
         wipe(host);
         string doc = null;
-        try { doc = BluePrinceAPI.FsmExport.ToJson(sample[i]); }
+        try { doc = BluePrinceAPI.FsmTools.FsmExport.ToJson(sample[i]); }
         catch (System.Exception) { failed++; continue; }
 
         // FromJson is guarded too. It is DOCUMENTED to return a result carrying
@@ -184,9 +184,9 @@ if (host != null)
         // whole suite with it, reporting nothing about the five checks that never ran.
         // A harness that cannot survive the failure it is looking for is not a harness.
         // Measured throw: ArgumentException converting GameObject to Camera.
-        BluePrinceAPI.FsmImportResult res = null;
+        BluePrinceAPI.FsmTools.FsmImportResult res = null;
         string threw = null;
-        try { res = BluePrinceAPI.FsmImport.FromJson(doc, host.gameObject); }
+        try { res = BluePrinceAPI.FsmTools.FsmImport.FromJson(doc, host.gameObject); }
         catch (System.Exception ex) { threw = "THREW " + ex.GetType().Name + ": " + ex.Message; }
 
         if (threw != null)
@@ -200,7 +200,7 @@ if (host != null)
         if (res.Ok)
         {
             ok++;
-            if (BluePrinceAPI.FsmExport.ToJson(res.Component) == doc) identical++;
+            if (BluePrinceAPI.FsmTools.FsmExport.ToJson(res.Component) == doc) identical++;
             UnityEngine.Object.DestroyImmediate(res.Component);
         }
         else
@@ -233,8 +233,8 @@ if (host != null)
     else
     {
         wipe(host);
-        var doc = BluePrinceAPI.FsmExport.ToJson(untemplatedTrigger);
-        var res = BluePrinceAPI.FsmImport.FromJson(doc, host.gameObject);
+        var doc = BluePrinceAPI.FsmTools.FsmExport.ToJson(untemplatedTrigger);
+        var res = BluePrinceAPI.FsmTools.FsmImport.FromJson(doc, host.gameObject);
         sb.Append("'"); sb.Append(untemplatedTrigger.transform.name); sb.Append("'  ");
         if (!res.Ok) { sb.Append("import FAILED"); failures.Add("R3: import failed"); }
         else
@@ -274,8 +274,8 @@ if (host != null)
     else
     {
         wipe(host);
-        var doc = BluePrinceAPI.FsmExport.ToJson(disabledSubject);
-        var res = BluePrinceAPI.FsmImport.FromJson(doc, host.gameObject);
+        var doc = BluePrinceAPI.FsmTools.FsmExport.ToJson(disabledSubject);
+        var res = BluePrinceAPI.FsmTools.FsmImport.FromJson(doc, host.gameObject);
         if (!res.Ok) { sb.Append("import FAILED"); failures.Add("R4: import failed"); }
         else
         {
@@ -296,8 +296,8 @@ if (host != null)
         wipe(host);
         string want = "?";
         try { want = templatedSubject.FsmTemplate.name; } catch (System.Exception) { }
-        var doc = BluePrinceAPI.FsmExport.ToJson(templatedSubject);
-        var res = BluePrinceAPI.FsmImport.FromJson(doc, host.gameObject);
+        var doc = BluePrinceAPI.FsmTools.FsmExport.ToJson(templatedSubject);
+        var res = BluePrinceAPI.FsmTools.FsmImport.FromJson(doc, host.gameObject);
         if (!res.Ok) { sb.Append("import FAILED"); failures.Add("R5: import failed"); }
         else
         {
@@ -324,12 +324,12 @@ if (host != null)
     else
     {
         wipe(host);
-        var doc = BluePrinceAPI.FsmExport.ToJson(rig);
-        var res = BluePrinceAPI.FsmImport.FromJson(doc, host.gameObject);
+        var doc = BluePrinceAPI.FsmTools.FsmExport.ToJson(rig);
+        var res = BluePrinceAPI.FsmTools.FsmImport.FromJson(doc, host.gameObject);
         if (!res.Ok) { sb.Append("import FAILED"); failures.Add("R6: Nook rig import failed"); }
         else
         {
-            bool same = BluePrinceAPI.FsmExport.ToJson(res.Component) == doc;
+            bool same = BluePrinceAPI.FsmTools.FsmExport.ToJson(res.Component) == doc;
             sb.Append(same.ToString()); sb.Append("  ("); sb.Append(doc.Length.ToString()); sb.Append(" bytes)");
             if (!same) { sb.Append("   FAIL"); failures.Add("R6: Nook rig no longer round-trips"); }
             else sb.Append("   PASS");

@@ -1,7 +1,7 @@
 using HutongGames.PlayMaker;
 using Il2CppInterop.Runtime.InteropTypes.Arrays;
 
-namespace BluePrinceAPI
+namespace BluePrinceAPI.FsmTools
 {
     /// <summary>
     /// Adding, removing and replacing ELEMENTS of an FSM's collections.

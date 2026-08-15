@@ -1,7 +1,7 @@
 using HutongGames.PlayMaker;
 using UnityEngine;
 
-namespace BluePrinceAPI
+namespace BluePrinceAPI.FsmTools
 {
     /// <summary>
     /// An FSM as JSON, in a form <see cref="FsmImport"/> can rebuild from.

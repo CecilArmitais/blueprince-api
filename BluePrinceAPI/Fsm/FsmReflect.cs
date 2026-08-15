@@ -2,7 +2,7 @@ using System.Collections.Generic;
 using Il2CppInterop.Runtime;
 using Il2CppSystem.Reflection;
 
-namespace BluePrinceAPI
+namespace BluePrinceAPI.FsmTools
 {
     /// <summary>
     /// Safe field access on IL2CPP objects, for the FSM graph.

@@ -1,6 +1,6 @@
 using Il2CppSystem.Reflection;
 
-namespace BluePrinceAPI
+namespace BluePrinceAPI.FsmTools
 {
     /// <summary>
     /// Which family a field on an FSM object belongs to, and therefore how much

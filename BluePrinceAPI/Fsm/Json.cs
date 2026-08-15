@@ -2,7 +2,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
 
-namespace BluePrinceAPI
+namespace BluePrinceAPI.FsmTools
 {
     /// <summary>
     /// A tiny, deterministic JSON writer.

@@ -1,6 +1,7 @@
 using HutongGames.PlayMaker;
 using Il2CppSystem.Collections.Generic;
 using UnityEngine;
+using BluePrinceAPI.FsmTools;
 
 namespace BluePrinceAPI
 {

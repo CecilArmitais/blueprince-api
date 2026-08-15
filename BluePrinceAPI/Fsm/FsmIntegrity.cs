@@ -1,7 +1,7 @@
 using System.Collections.Generic;
 using HutongGames.PlayMaker;
 
-namespace BluePrinceAPI
+namespace BluePrinceAPI.FsmTools
 {
     /// <summary>
     /// What an edit does when it would leave a dangling reference.

@@ -3,7 +3,7 @@ using System.Text.Json;
 using HutongGames.PlayMaker;
 using UnityEngine;
 
-namespace BluePrinceAPI
+namespace BluePrinceAPI.FsmTools
 {
     /// <summary>Outcome of an import, with every problem it met.</summary>
     public sealed class FsmImportResult

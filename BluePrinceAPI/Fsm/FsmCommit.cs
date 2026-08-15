@@ -1,7 +1,7 @@
 using System.Collections.Generic;
 using HutongGames.PlayMaker;
 
-namespace BluePrinceAPI
+namespace BluePrinceAPI.FsmTools
 {
     /// <summary>Outcome of persisting one state's actions.</summary>
     public readonly struct FsmCommitResult

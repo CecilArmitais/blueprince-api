@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Text.Json;
 using UnityEngine;
+using BluePrinceAPI.FsmTools;
 
 namespace BluePrinceAPI
 {

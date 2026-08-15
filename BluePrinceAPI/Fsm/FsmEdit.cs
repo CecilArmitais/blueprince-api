@@ -1,6 +1,6 @@
 using HutongGames.PlayMaker;
 
-namespace BluePrinceAPI
+namespace BluePrinceAPI.FsmTools
 {
     /// <summary>Outcome of one scalar edit, with before/after for the log.</summary>
     public readonly struct FsmEditResult

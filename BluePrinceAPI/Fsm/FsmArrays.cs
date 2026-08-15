@@ -1,7 +1,7 @@
 using Il2CppInterop.Runtime.InteropTypes;
 using Il2CppInterop.Runtime.InteropTypes.Arrays;
 
-namespace BluePrinceAPI
+namespace BluePrinceAPI.FsmTools
 {
     /// <summary>
     /// Allocate-copy-assign helpers for the fixed-size arrays PlayMaker stores its

@@ -2,7 +2,7 @@ using System.Collections.Generic;
 using HutongGames.PlayMaker;
 using Il2CppInterop.Runtime.InteropTypes.Arrays;
 
-namespace BluePrinceAPI
+namespace BluePrinceAPI.FsmTools
 {
     /// <summary>
     /// Whole-collection read, replace, and copy BETWEEN FSMs.

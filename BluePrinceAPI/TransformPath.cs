@@ -6,7 +6,7 @@ namespace BluePrinceAPI
     /// <summary>
     /// A transform's position in its hierarchy, as a "/"-joined string.
     ///
-    /// One implementation, because there were three: FsmRef.AbsolutePath,
+    /// One implementation, because there were three: FsmTools.FsmRef.AbsolutePath,
     /// RoomFsmInstaller.PathOf and RoomDiagnostics.PathOf, each private, each written
     /// for its own caller, and each with a different depth guard - 32, 16 and 12. None
     /// of those numbers was justified where it sat; they are now one number.
@@ -17,9 +17,9 @@ namespace BluePrinceAPI
     /// frame loop. A more generous limit therefore costs nothing but characters, which
     /// is why the widest of the three won rather than the narrowest.
     ///
-    /// <see cref="Absolute"/>'s output is COMPARED, not just displayed - FsmRef matches
-    /// it against an encoded `asset:` path - so its format is load-bearing and must not
-    /// be "tidied". <see cref="RelativeTo"/> is for diagnostics only.
+    /// <see cref="Absolute"/>'s output is COMPARED, not just displayed - FsmTools.FsmRef
+    /// matches it against an encoded `asset:` path - so its format is load-bearing and
+    /// must not be "tidied". <see cref="RelativeTo"/> is for diagnostics only.
     /// </summary>
     internal static class TransformPath
     {
@@ -28,8 +28,8 @@ namespace BluePrinceAPI
         /// <summary>
         /// Every ancestor name from the scene root down, joined by "/".
         ///
-        /// This is the form <see cref="FsmRef"/> encodes and resolves against, so a
-        /// change here silently breaks every `asset:` reference in every shipped
+        /// This is the form <see cref="FsmTools.FsmRef"/> encodes and resolves against,
+        /// so a change here silently breaks every `asset:` reference in every shipped
         /// document. It is not a display helper.
         /// </summary>
         internal static string Absolute(Transform target)
