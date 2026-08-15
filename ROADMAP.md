@@ -377,10 +377,14 @@ pass, the editor is not ready however good the UI looks.
 - **`BpFsmTreeGUI`** — nested foldouts over the DOM. Collapsed by default, because IMGUI
   builds every control in an open block and the rig is a few thousand nodes. Numbers use a
   TEXT field so a float control cannot reformat them; `null` is shown and never silently
-  filled in. **Written, NOT yet compiled by Unity.**
+  filled in. **Built.**
 - **`BpFsmEditor`** — tree with a Raw-text escape hatch, which is also the only way to
-  *paste* a document since the tree edits values but cannot add or remove keys.
-  **Written, NOT yet compiled by Unity.**
+  *paste* a document since the tree edits values but cannot add or remove keys. **Built.**
+
+  > Both said "Written, NOT yet compiled by Unity" until 2026-08-15. They compile: the
+  > Editor assembly is one unit, so a broken file there would stop
+  > **Blue Prince ▸ Export Selected Room** running at all — and that menu action produced
+  > the `my_room` bundle now deployed and drafting in game.
 - **The descriptor overlay is NOT started.** Ordering, grouping, Advanced sections and
   tooltips from the catalogue, under the membership rule.
 
@@ -882,7 +886,14 @@ correctly and raises every warning at the point of authoring. The only way to re
 bad value is to hand-edit the component afterwards, which is an advanced act. Fields are
 reordered by **simplicity and frequency of use** instead.
 
-#### Phase 1 — subtractions. No re-authoring, nothing to redeploy.
+#### Phase 1 — subtractions. No re-authoring, nothing to redeploy. — ✅ BUILT
+
+> **Marked 2026-08-15, on evidence rather than memory: it had been done and never
+> ticked.** `DeriveWallsFromDoors` survives only as two comments saying it used to
+> exist (`RoomExporter.cs:909`, `BpRoom.cs:249`), and `RoomSize` is now a read-only
+> property returning a fixed `GridFootprint` rather than a serialized field. Phases 2-4
+> carried BUILT markers while Phase 1 did not, which read as "the cheap phase is still
+> outstanding" for some time.
 
 - **Remove `DeriveWallsFromDoors`** and the exporter branch behind it. Unchecking it
   returns `Closed` for all four walls and bypasses the doorless-dead-end net, which is
