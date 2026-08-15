@@ -140,7 +140,7 @@ namespace BluePrinceAPI
             }
 
             // --- Everything below needs the live scene ------------------------------
-            if (!SceneRefs.TryResolve(out var refs, out var why))
+            if (!LiveScene.TryResolve(out var refs, out var why))
             {
                 report.Info("SCENE_CHECKS_SKIPPED",
                     $"scene-dependent checks were skipped: {why}.",
@@ -240,7 +240,7 @@ namespace BluePrinceAPI
 
             // Rotator must actually resolve, not merely be named.
             //
-            // Answered from the census rather than SceneRefs.FindSceneObject.
+            // CountNamed, not FindSceneObject - same class now, very different cost.
             // That helper tries GameObject.Find first, which is 0.5 ms when it
             // HITS — but it falls back to a full 143k-transform walk when it
             // misses, so the cost landed entirely on the failure path. Validating
@@ -249,7 +249,7 @@ namespace BluePrinceAPI
             // the census already knows it.
             if (!string.IsNullOrWhiteSpace(def.RotatorTarget))
             {
-                if (SceneNameCensus.CountNamed(def.RotatorTarget) == 0)
+                if (LiveScene.CountNamed(def.RotatorTarget) == 0)
                 {
                     report.Error("ROTATOR_NOT_FOUND",
                         $"rotatorTarget '{def.RotatorTarget}' does not resolve to any live scene object.",
@@ -269,7 +269,7 @@ namespace BluePrinceAPI
                         continue;
                     }
 
-                    var matches = SceneRefs.FindPools(poolName);
+                    var matches = LiveScene.FindPools(poolName);
                     if (matches.Count == 0)
                     {
                         report.Error("POOL_NOT_FOUND",
@@ -636,7 +636,7 @@ namespace BluePrinceAPI
         {
             if (string.IsNullOrWhiteSpace(name)) return;
 
-            var count = SceneNameCensus.CountNamed(name);
+            var count = LiveScene.CountNamed(name);
 
             // A prefab we created ourselves survives day transitions via
             // DontDestroyOnLoad, so on re-apply it legitimately occupies its own

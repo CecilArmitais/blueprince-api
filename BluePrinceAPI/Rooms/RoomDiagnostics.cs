@@ -17,7 +17,7 @@ namespace BluePrinceAPI
     /// </summary>
     internal static class RoomDiagnostics
     {
-        public static void LogAudit(RoomDefinition def, GameObject engine, SceneRefs refs)
+        public static void LogAudit(RoomDefinition def, GameObject engine, LiveScene refs)
         {
             var log = Plugin.Logger;
             if (log == null || engine == null) return;
@@ -46,7 +46,7 @@ namespace BluePrinceAPI
                 for (var i = 0; i < def.Pools.Count; i++)
                 {
                     var poolName = def.Pools[i];
-                    var proxies  = SceneRefs.FindPools(poolName);
+                    var proxies  = LiveScene.FindPools(poolName);
 
                     for (var j = 0; j < proxies.Count; j++)
                     {

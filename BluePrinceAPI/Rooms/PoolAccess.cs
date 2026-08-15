@@ -254,7 +254,7 @@ namespace BluePrinceAPI
         {
             var log = Plugin.Logger;
 
-            var host = SceneRefs.FindSceneObject(DoorFsmObject);
+            var host = LiveScene.FindSceneObject(DoorFsmObject);
             if (host == null)
             {
                 log?.LogWarning(

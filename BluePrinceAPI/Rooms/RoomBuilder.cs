@@ -49,7 +49,7 @@ namespace BluePrinceAPI
                 if (_holder != null) return _holder.transform;
 
                 _holder = new GameObject("BluePrinceAPI Room Templates");
-                SceneNameCensus.Note("BluePrinceAPI Room Templates");
+                LiveScene.Note("BluePrinceAPI Room Templates");
                 _holder.SetActive(false);
                 Object.DontDestroyOnLoad(_holder);
                 Plugin.Logger?.LogInfo("created inactive template holder (survives day transitions).");
@@ -101,7 +101,7 @@ namespace BluePrinceAPI
 
             var go = Object.Instantiate(authored, Holder, false);
             go.name = def.PrefabName;
-            SceneNameCensus.Note(def.PrefabName);
+            LiveScene.Note(def.PrefabName);
 
             // FORCED, not inherited. Instantiate copies activeSelf, so a room whose
             // author left the root deactivated in Unity would hand every clone
@@ -309,11 +309,11 @@ namespace BluePrinceAPI
         /// PlayMakerFSM with no states and no transitions. A pure data record.
         /// </summary>
         public static GameObject CreateEngine(RoomDefinition def, GameObject prefab,
-                                              GameObject rotator, SceneRefs refs,
+                                              GameObject rotator, LiveScene refs,
                                               out PlayMakerFSM fsmComponent)
         {
             var go = new GameObject(def.EngineName);
-            SceneNameCensus.Note(def.EngineName);
+            LiveScene.Note(def.EngineName);
             go.SetActive(false);
 
             fsmComponent = go.AddComponent<PlayMakerFSM>();
@@ -459,7 +459,7 @@ namespace BluePrinceAPI
         /// <returns>true if a record was added, false if one already existed.</returns>
         public static bool RegisterInDatabase(RoomDefinition def, GameObject engine,
                                               PlayMakerFSM engineFsm, GameObject prefab,
-                                              SceneRefs refs)
+                                              LiveScene refs)
         {
             // Idempotent pre-check: PopulateDatabase() is deferred, so the room
             // may already be registered by the time we look.
@@ -508,7 +508,7 @@ namespace BluePrinceAPI
             for (var i = 0; i < def.Pools.Count; i++)
             {
                 var poolName = def.Pools[i];
-                var pools = SceneRefs.FindPools(poolName);
+                var pools = LiveScene.FindPools(poolName);
                 for (var j = 0; j < pools.Count; j++)
                 {
                     // WHICH LIST depends on the pool - see PoolAccess. Everything but the
@@ -541,7 +541,7 @@ namespace BluePrinceAPI
             for (var i = 0; i < def.Pools.Count; i++)
             {
                 var poolName = def.Pools[i];
-                var pools = SceneRefs.FindPools(poolName);
+                var pools = LiveScene.FindPools(poolName);
                 for (var j = 0; j < pools.Count; j++)
                     removed += PoolAccess.Remove(pools[j], poolName, engine);
             }
@@ -556,7 +556,7 @@ namespace BluePrinceAPI
             // funnels through here, so this one call is what keeps the name
             // census accurate across an apply pass - and a stale census would
             // mean a MISSED collision between two of our own rooms, silently.
-            SceneNameCensus.Note(name);
+            LiveScene.Note(name);
             go.transform.SetParent(parent, false);
             if (layer != 0) go.layer = layer;
             return go;

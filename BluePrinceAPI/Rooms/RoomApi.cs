@@ -94,7 +94,7 @@ namespace BluePrinceAPI
         /// <see cref="Validate"/> result is complete or whether the
         /// scene-dependent checks were skipped.
         /// </summary>
-        public static bool IsDraftSystemAvailable => SceneRefs.TryResolve(out _, out _);
+        public static bool IsDraftSystemAvailable => LiveScene.TryResolve(out _, out _);
 
         /// <summary>
         /// Raised after every scene load in which the draft system is available,
@@ -152,7 +152,7 @@ namespace BluePrinceAPI
             // applies, and the deferred scene-ready pass does respect IsActive. The bug
             // needed a caller that loads AFTER the draft system is ready, which is only
             // reachable through the public API - so it was live, not theoretical.
-            if (activate && SceneRefs.TryResolve(out var refs, out _))
+            if (activate && LiveScene.TryResolve(out var refs, out _))
                 Apply(handle, refs);
 
             return handle;
@@ -280,7 +280,7 @@ namespace BluePrinceAPI
             // door FSMs and no materials - permanently, because the prefab is
             // never rebuilt. The draft system being present is the proxy for
             // "gameplay scene, game assets loaded".
-            if (!SceneRefs.TryResolve(out var refs, out _)) return;
+            if (!LiveScene.TryResolve(out var refs, out _)) return;
 
             var log = Plugin.Logger;
             // PER BUNDLE, not per batch. An earlier version collapsed the whole
@@ -437,7 +437,7 @@ namespace BluePrinceAPI
             }
 
             // Immediate paths need the live scene.
-            if (!SceneRefs.TryResolve(out var refs, out var why))
+            if (!LiveScene.TryResolve(out var refs, out var why))
             {
                 log?.LogInfo($"RoomApi.{verb}: '{id}' - no live draft system ({why}), so nothing to do now."
                              + (todayOnly ? " A today-only change outside a gameplay scene does nothing."
@@ -498,7 +498,7 @@ namespace BluePrinceAPI
             for (var i = 0; i < def.Pools.Count; i++)
             {
                 var poolName = def.Pools[i];
-                var pools = SceneRefs.FindPools(poolName);
+                var pools = LiveScene.FindPools(poolName);
                 for (var j = 0; j < pools.Count; j++)
                     total += PoolAccess.Count(pools[j], poolName, handle.Engine);
             }
@@ -525,12 +525,12 @@ namespace BluePrinceAPI
             // was destroyed and rebuilt, so the previous scene's name census
             // describes objects that no longer exist - and a stale census would
             // report collisions against the dead ones while missing the live.
-            SceneNameCensus.Invalidate();
+            LiveScene.Invalidate();
 
             for (var i = 0; i < _rooms.Count; i++)
                 _rooms[i].IsLive = false;
 
-            if (SceneRefs.TryResolve(out var refs, out var why))
+            if (LiveScene.TryResolve(out var refs, out var why))
             {
                 ApplyAllAndNotify(refs, sceneName, 0f);
                 return;
@@ -575,7 +575,7 @@ namespace BluePrinceAPI
             if (now < _nextPoll) return;
             _nextPoll = now + PollInterval;
 
-            if (SceneRefs.TryResolve(out var refs, out _))
+            if (LiveScene.TryResolve(out var refs, out _))
             {
                 _waiting = false;
                 var waited = now - _waitStart;
@@ -596,7 +596,7 @@ namespace BluePrinceAPI
                 "Normal for menus; unexpected in a gameplay scene.");
         }
 
-        private static void ApplyAllAndNotify(SceneRefs refs, string sceneName, float waited)
+        private static void ApplyAllAndNotify(LiveScene refs, string sceneName, float waited)
         {
             var log = Plugin.Logger;
 
@@ -681,7 +681,7 @@ namespace BluePrinceAPI
         /// trusted, and it is the last point before a mistake becomes a silent
         /// softlock.
         /// </summary>
-        private static void Apply(RoomHandle handle, SceneRefs refs)
+        private static void Apply(RoomHandle handle, LiveScene refs)
         {
             var log = Plugin.Logger;
 
@@ -699,7 +699,7 @@ namespace BluePrinceAPI
                 return;
             }
 
-            var rotator = SceneRefs.FindSceneObject(def.RotatorTarget);
+            var rotator = LiveScene.FindSceneObject(def.RotatorTarget);
             if (rotator == null)
             {
                 // Validation already covers this; belt and braces, because a
