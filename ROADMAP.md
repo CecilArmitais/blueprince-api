@@ -879,16 +879,37 @@ while being wrong:
 Array and object rows gain add/remove affordances. **Still no schema knowledge**: adding to
 an array of unknown shape offers the JSON primitives and an empty object.
 
-> **SCOPE NARROWED, deliberately: arrays get add and remove, objects get remove only.**
-> Adding an object member means inventing a key, and the tree cannot rename a key — so the
-> author would be left with a `newKey` reachable only through the Raw text escape hatch.
-> That is a worse thing to offer than nothing. Key editing is its own change; the FSM
-> format's objects have fixed key sets that Phase 3's templates supply anyway.
+> **SCOPE NARROWED, deliberately: arrays are structurally editable, objects are not.**
+> Adding an object member means inventing a key the tree cannot then rename, so the author
+> would be left with a `newKey` reachable only through the Raw text box. Removal was
+> shipped and then withdrawn, because offering one half of that pair is worse than
+> offering neither: it let an author delete `startState` with no way back.
 >
-> Compiles clean — verified against Unity directly rather than by inspection, after a
-> forced script compile settled with zero errors. What is NOT verified is the behaviour:
-> clicking the affordances, and whether undo really covers a removal. Both need the editor
-> open in front of someone.
+> **And removing a root field does not fail, which is the real argument.** `FsmImport`
+> reads every root key defensively — `Text()` returns null when absent, the collections
+> use `TryGetProperty`, `name` falls back to `"FSM"` — so a document missing `startState`
+> imports cleanly and produces an FSM that never runs. Silent, which is the failure class
+> this project exists to remove.
+>
+> **There is nothing at that level to drop anyway. Measured, not assumed:** 60 FSMs
+> exported from the live game produced **one** distinct root-key shape and zero refusals —
+> `schema, name, startState, description, component, settings, events, variables,
+> globalTransitions, states`. `component` is emitted even for an FSM that has none.
+> Objects get add and remove together, once keys are editable.
+
+**Verified in the editor 2026-08-15:** add, remove, and undo of both. The dangling-
+reference report is an inspector HelpBox rather than a console warning, so it clears on
+undo — recomputed from what the document currently says rather than logged when something
+happened, which a `Debug.LogWarning` cannot take back.
+
+> **A wrong diagnosis, recorded because the reasoning was the useful part.** The
+> `settings` warnings in every launch log were read as our exporter and our stub writer
+> disagreeing at schema 2, and the fix was going to be teaching `MakeTemplateStub` to emit
+> the block. It was already right. `FsmImport` deliberately suppresses that warning for a
+> document that names a template and carries no graph, which is exactly a stub, and all
+> three stubs meet it — writing 30 booleans a template immediately supersedes would have
+> made the output worse. The warnings come from two **schema 1** documents that predate
+> the block, plus the `_EXTERNAL TEST` probe.
 
 - **Removal reports, it does not refuse.** Deleting a state leaves `toState` strings
   pointing at nothing. That is legal and the game ships 1774 such transitions; the tree
