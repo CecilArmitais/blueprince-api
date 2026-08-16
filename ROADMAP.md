@@ -154,20 +154,68 @@ distribute derived data and removes a manual step at the same time.
 > **Tags and layers do NOT belong in this.** `GameSettingsSync` reads the game's
 > `globalgamemanagers` straight off disk and needs no running process — it is already a
 > pure editor-side operation. Auto-running it is a separate and much easier change.
-> The catalogue is the only piece that genuinely needs the runtime, because attributes,
-> the type hierarchy and `IsAssignableFrom` are not readable from a static file.
+
+> **CORRECTED 2026-08-15.** This section first said the catalogue "genuinely needs the
+> runtime, because attributes, the type hierarchy and `IsAssignableFrom` are not readable
+> from a static file." **That is wrong, and it was asserted without checking.** Every part
+> of the catalogue except `uses` is metadata, metadata lives in `global-metadata.dat`, and
+> Cpp2IL reads it.
+>
+> Measured against the live-harvested catalogue, statically, with no game running:
+>
+> | | static | live |
+> |---|---|---|
+> | concrete `FsmStateAction` subclasses | **1749** | 1749 |
+> | with `[ActionCategory]` | **1734** | 1734 |
+> | `[Obsolete]` | **23** | 23 |
+> | `[RequiredField]` | **2215** | 2215 |
+> | `[Tooltip]` | **8625** | 8625 |
+> | `[UIHint]` | **2544** | 2544 |
+> | public instance fields | 10331 | 10342 |
+>
+> The genuinely uncertain part was attribute ARGUMENTS: from metadata v29 il2cpp stopped
+> storing them as blobs and emits generator functions instead. `AnalyzeCustomAttributeData()`
+> recovers them anyway at v31 — `SendEvent` comes back as
+> `[ActionCategory(ActionCategory::StateMachine (13))]` with `[RequiredField]` on
+> `sendEvent` and `[HasFloatSlider(0, 10)]` on `delay`, matching the live catalogue exactly.
+>
+> The first run was short (1438 types, 5954 fields) and that was **my walker, not Cpp2IL**:
+> the type index was keyed by the open generic `ComponentAction\`1` while `BaseType.FullName`
+> reads `ComponentAction\`1<Animator>`, so 660 base names failed to resolve and the chain
+> aborted. Stripping the generic arguments and accumulating inherited fields — which
+> `Type.GetFields()` returns and Cpp2IL's per-type `Fields` does not — produced the table
+> above. **11 fields of 10342 are still unaccounted for (0.1%) and that residue is not
+> explained.**
+
+**So the catalogue does NOT need a running game.** `uses` does, and `uses` alone.
 
 **Split by what each half needs.**
 
-| half | needs | when |
+| half | needs | where it should run |
 |---|---|---|
-| structure — 1749 types, 10,342 fields, `category`, `obsolete` | il2cpp reflection only | `BasePlugin.Load()` |
-| `uses` counts | loaded scenes and prefab assets | accumulate on `sceneLoaded` |
+| structure — 1749 types, 10,342 fields, `category`, `obsolete` | `global-metadata.dat` + `GameAssembly.dll`, both files | **editor-side, no game running** |
+| `uses` counts | loaded scenes and prefab assets | the plugin, on `sceneLoaded` |
 
-The structural half is ~95% of the value and needs no scene at all. `uses` only drives
-ordering *within* a category, and `BpFsmActions` already treats 0 as normal — so a
-catalogue harvested with poor `uses` data degrades to alphabetical ordering rather than
-breaking.
+`uses` only drives ordering *within* a category, and `BpFsmActions` already treats 0 as
+normal — so the structural half alone is a fully working catalogue that sorts
+alphabetically instead of usage-first.
+
+> **BepInEx already ships Cpp2IL into the game folder.** `<game>/BepInEx/core/` holds
+> `Cpp2IL.Core.dll`, `LibCpp2IL.dll` and every dependency — it is how BepInEx generates the
+> interop assemblies in the first place, so the parser is already proven against this exact
+> binary. The package therefore ships **no third-party binaries** and reads them from the
+> user's own install, via the `GameRoot` `EditorPref` `GameSettingsSync` already keeps.
+> No derived data distributed, no tools distributed, no running game, no writing into
+> `Program Files`.
+>
+> **The open risk is the runtime, not the technique.** Cpp2IL.Core targets `net6.0` and the
+> Unity editor runs Mono — loading it in-process may simply fail (the same reason PowerShell
+> 5.1 cannot load these assemblies). If it does, the fallback is an out-of-process helper:
+> the package shells out to `dotnet` against a small tool, in the same spirit as
+> `derive-catalogue.py` today. **Test this before designing around it.**
+
+The remaining risks below apply to the `uses` half only — the structural half runs
+editor-side and needs none of this.
 
 **The run-once gate is `Application.buildGUID`**, not the version string. Measured:
 `buildGUID = 9292049d5cda416585495b0e520ff702` against `version = 1.1.10.25`. The GUID
