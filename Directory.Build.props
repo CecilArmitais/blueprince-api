@@ -9,7 +9,22 @@
 
     Every reference in the csproj resolves through BepInExRefPath / InteropRefPath,
     so repointing GameDir repoints the whole reference set.
+
+    OR SET THEM ONCE, in a Local.props beside this file. It is gitignored, so a
+    machine keeps its own paths without them ending up in the repository - which is
+    where a personal home directory would otherwise be published:
+
+        <Project>
+          <PropertyGroup>
+            <GameDir>D:\Games\Blue Prince</GameDir>
+            <UnityProjectDir>D:\Work\AssetBundleTest</UnityProjectDir>
+          </PropertyGroup>
+        </Project>
+
+    Imported FIRST so its values win: every property below is conditioned on being
+    empty, so whatever Local.props sets is left alone.
   -->
+  <Import Project="Local.props" Condition="Exists('$(MSBuildThisFileDirectory)Local.props')" />
 
   <PropertyGroup>
     <GameDir Condition="'$(GameDir)' == ''">C:\Program Files (x86)\Steam\steamapps\common\Blue Prince</GameDir>
@@ -23,10 +38,15 @@
 
       Nothing in the plugin build touches this, and jsontest is deliberately NOT in
       the solution, so a machine without the Unity project still builds and deploys
-      normally. Override it the same way as GameDir, with a -p: argument naming
-      UnityProjectDir.
+      normally. Override it the same way as GameDir, or set it in Local.props.
+
+      NO DEFAULT, deliberately. There is no sensible guess for where someone keeps a
+      Unity project, and the obvious alternative - shipping whichever path this
+      machine happens to use - publishes a home directory. jsontest already skips
+      the fixtures it cannot find, so an unset value degrades to "fewer checks ran"
+      rather than to an error.
     -->
-    <UnityProjectDir Condition="'$(UnityProjectDir)' == ''">C:\Users\fako9\Documents\Blue Prince Misc\AssetBundleTest</UnityProjectDir>
+    <UnityProjectDir Condition="'$(UnityProjectDir)' == ''"></UnityProjectDir>
   </PropertyGroup>
 
   <PropertyGroup>

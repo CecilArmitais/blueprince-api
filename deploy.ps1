@@ -42,10 +42,33 @@ param(
     # Where the Unity exporter WRITES its bundles - the head of the chain. This is
     # machine-specific, like $GameRoot above; override it, or pass '' to skip the
     # check. See games/blue-prince/environment.md, "Where things live".
-    [string] $BundleSource = "C:\Users\fako9\Documents\Blue Prince Misc\AssetBundleTest\Bundles"
+    [string] $BundleSource = ''
 )
 
 $ErrorActionPreference = 'Stop'
+
+# ── ONE PLACE FOR MACHINE-SPECIFIC PATHS ─────────────────────────────────────
+#
+# $BundleSource used to default to a path under a personal home directory, which is
+# fine on one machine and wrong in a public repository. Rather than invent a second
+# mechanism for PowerShell, this reads the SAME Local.props the build uses - it is
+# gitignored and holds UnityProjectDir - and derives the bundle folder from it.
+#
+# Absent, $BundleSource stays empty and the bundle freshness check is SKIPPED rather
+# than failing: it compares against a folder outside this repository, and not having
+# that folder is a normal state, not an error.
+if (-not $BundleSource) {
+    $localProps = Join-Path $PSScriptRoot 'Local.props'
+    if (Test-Path $localProps) {
+        try {
+            $unityDir = ([xml] (Get-Content $localProps -Raw)).Project.PropertyGroup.UnityProjectDir
+            if ($unityDir) { $BundleSource = Join-Path ([string] $unityDir).Trim() 'Bundles' }
+        } catch {
+            Write-Host ("  note: Local.props could not be read ($($_.Exception.Message)); " +
+                        "skipping the bundle freshness check.") -ForegroundColor DarkYellow
+        }
+    }
+}
 
 function Fail([string] $msg) {
     Write-Host ""
