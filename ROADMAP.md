@@ -331,15 +331,45 @@ gate means a player pays it at most once per game patch, and the log line explai
 
 ---
 
-**Phase 1 — the harvest moves into the plugin.**
+**Phase 1 — ✅ BUILT 2026-08-15, verified across four launches.**
 
-- Port `harvest-fsm-catalogue.cs.txt` to plugin code. It **emits the shipped shape
-  directly** — `sourceTooltip` is never written at any point, so PlayMaker's prose stops
-  existing on disk rather than being stripped from a file that held it.
-- `_meta` carries the stamp: `buildGUID`, game version, `GameAssembly.dll` size and mtime,
-  Unity version, our schema version, harvest timestamp.
-- Run-once gate compares that stamp and skips when it matches.
-- Output: `<game>/BepInEx/plugins/BluePrinceAPI/fsm-catalogue.json`.
+`BluePrinceAPI/Catalogue/` — `CatalogueHarvest`, `CatalogueUses`, `Stamp`, `Json`. The
+harvest emits the shipped shape directly, so `sourceTooltip` is **never written at any
+point** rather than stripped from a file that held it.
+
+| | measured |
+|---|---|
+| harvest | 488 ms, **1749 types / 1734 categorised / 23 obsolete / 10,342 fields** — exact on all four |
+| `tooltip` or `sourceTooltip` keys in the output | **0** |
+| catalogue size | 908 KB |
+| stamp at `Load()` | fully populated — `version='1.1.10.25' buildGUID='9292049d…' gameAssembly=65211392 @ 2026-07-21` |
+| run-once gate | second launch logs *not re-harvesting*; file mtime unchanged |
+| `uses` convergence | 18 → 120 → **373** types across `Initialize` → `Main Menu` → `Mount Holly Estate` |
+
+> **The `uses` sampler cost had to be fixed twice, and the second time the log had already
+> been saying so for three runs.** The estate walk is **646 ms**, and `Mount Holly Estate`
+> reloads on every day transition — the cost is the 12,000-FSM walk itself, not the write,
+> so it was paid again whether or not anything new was found.
+>
+> A once-per-scene-name guard fixed the within-session repeats. It did **not** fix the
+> across-session ones: every launch still paid 646 ms to rediscover data it already had,
+> and `nothing new (646 ms)` read as a success rather than as waste.
+>
+> The fix: `fsm-uses.json` records `_scenes` — which scenes have been walked for this build
+> — and reloads it. **End state, verified: one 488 ms harvest and one 646 ms walk per game
+> build, nothing recurring.** A launch after convergence logs `usage data carried forward:
+> 373 type(s), 3 scene(s) already sampled` and walks nothing.
+
+> **Two bugs caught by re-reading the output rather than trusting the build:**
+>
+> - Skipping the write on zero growth looked like an optimisation. It would have made
+>   `_scenes` unrecordable for exactly the expensive case — a scene walked, found complete,
+>   then walked again next session because nothing saved the finding.
+> - `LoadExisting` matched any `"key": <int>` line, and `_meta` carries `"schema": 3` and
+>   `"gameAssemblyBytes": 65211392`. Those would have been ingested as action counts and
+>   written back as fake actions. It had never fired only because the zero-growth early
+>   return was suppressing the write — making writes unconditional would have exposed it in
+>   the same change. Now section-aware.
 
 > **`uses` goes in its OWN file, not the catalogue.** They have different lifetimes: the
 > structure is fixed per game build, while `uses` accumulates as scenes load and would

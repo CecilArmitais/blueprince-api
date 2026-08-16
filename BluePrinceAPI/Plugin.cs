@@ -39,6 +39,9 @@ namespace BluePrinceAPI
         /// so this increments on every in-game day as well as at startup.</summary>
         private int _sceneLoadCount;
 
+        /// <summary>Whether to generate authoring data for the Unity package.</summary>
+        private BepInEx.Configuration.ConfigEntry<bool> _harvestCatalogue;
+
         public override void Load()
         {
             Instance = this;
@@ -71,6 +74,19 @@ namespace BluePrinceAPI
                     "exist at sceneLoaded, which on a real save load it does not.");
             }
 
+            // AUTHORING DATA FOR THE UNITY PACKAGE. Default ON because it is measured at
+            // 342 ms and then never runs again for that build - the run-once gate makes it
+            // free thereafter. Someone who installed this only to play a room mod can turn
+            // it off and lose nothing they would ever have opened.
+            _harvestCatalogue = Config.Bind(
+                "Authoring", "HarvestCatalogue", true,
+                "Write the FSM action catalogue this install's data produces, for the Unity " +
+                "Room Tools package to read. Runs once per game build (about 340 ms) and is " +
+                "only needed if you AUTHOR rooms. Playing rooms someone else made does not " +
+                "need it.");
+
+            if (_harvestCatalogue.Value) Catalogue.CatalogueHarvest.RunIfNeeded(Log);
+
             Log.LogInfo("sceneLoaded hook installed. No game state is touched until a room is registered.");
         }
 
@@ -89,6 +105,12 @@ namespace BluePrinceAPI
             // one-off - it has to be redone on every load, including every day
             // transition.
             RoomApi.OnSceneLoaded(scene.name);
+
+            // Usage counts only improve the picker's sort order, so this is sampled rather
+            // than measured: a menu sees a fraction of what a loaded estate does, and the
+            // per-type maximum converges over sessions without either sample being wrong.
+            if (_harvestCatalogue != null && _harvestCatalogue.Value)
+                Catalogue.CatalogueUses.Sample(scene.name, Log);
         }
     }
 
