@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-    Deploy BluePrinceAPI.dll and RoomLab.dll to the game's BepInEx plugins
+    Deploy BluePrinceAPI.dll to the game's BepInEx plugins
     folder, refusing to ship the wrong or a stale build.
 
 .DESCRIPTION
@@ -15,20 +15,19 @@
       5. Target must not be locked -- i.e. the game must be closed.
       6. Post-copy SHA-256 verification.
 
-    Deployment is TWO-PHASE: every project is validated first, and nothing is
-    copied unless all of them pass. A half-deployed pair is worse than a refused
-    one, because BluePrinceAPI and RoomLab are version-coupled -- a new RoomLab
-    against an old API fails in ways that look like API bugs.
+    Deployment is TWO-PHASE: validated first, copied only if everything passes.
+    The structure is kept because it is what makes deploying several coupled
+    plugins safe - a half-deployed set is worse than a refused one - and consumers
+    of this API deploy the same way. RoomLab, the API's own test rig, lives in its
+    own repository and carries a copy of this script.
 
-    Guard 4 is per-project and follows references: RoomLab is checked against
-    its OWN sources and against BluePrinceAPI's, because it compiles against
-    them. Editing an API source and deploying only RoomLab is exactly the kind
-    of skew this is here to stop.
+    Guard 4 follows references: a consumer is checked against its OWN sources and
+    against the API's, because it compiles against them. Editing an API source and
+    deploying only the consumer is exactly the skew this stops.
 
 .EXAMPLE
     powershell -File deploy.ps1
     powershell -File deploy.ps1 -WhatIf
-    powershell -File deploy.ps1 -Project RoomLab
 #>
 [CmdletBinding(SupportsShouldProcess = $true)]
 param(
@@ -36,7 +35,7 @@ param(
     [ValidateSet('Debug', 'Release')]
     [string] $Configuration = 'Debug',
     [switch] $AllowNonDebug,
-    [ValidateSet('BluePrinceAPI', 'RoomLab')]
+    [ValidateSet('BluePrinceAPI')]
     [string[]] $Project,
 
     # Where the Unity exporter WRITES its bundles - the head of the chain. This is
@@ -89,14 +88,11 @@ $otherCfg = if ($Configuration -eq 'Debug') { 'Release' } else { 'Debug' }
 # Name       = project dir and assembly name (they match by convention)
 # SourceDirs = every project whose .cs files this assembly is built from,
 #              itself included. Drives the staleness guard.
-# Content    = subfolders of the build output shipped beside the DLL. For
-#              RoomLab that is the AssetBundle, which carries the room manifest
-#              and all its geometry - a room ships as one file. For BluePrinceAPI
-#              it is docs/, because the XML summaries name API-NOTES.md and a
-#              pointer to a file that stayed in the repo is a dead reference.
+# Content    = subfolders of the build output shipped beside the DLL. Here that is
+#              docs/, because the XML summaries name API-NOTES.md and a pointer to
+#              a file that stayed in the repo is a dead reference.
 $allProjects = @(
-    [pscustomobject]@{ Name = 'BluePrinceAPI'; SourceDirs = @('BluePrinceAPI');            Content = @('docs') }
-    [pscustomobject]@{ Name = 'RoomLab';       SourceDirs = @('RoomLab', 'BluePrinceAPI'); Content = @('bundles') }
+    [pscustomobject]@{ Name = 'BluePrinceAPI'; SourceDirs = @('BluePrinceAPI'); Content = @('docs') }
 )
 
 if ($Project) {
