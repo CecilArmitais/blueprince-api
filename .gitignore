@@ -8,3 +8,6 @@ riderModule.iml
 
 # Per-machine paths. See Directory.Build.props.
 Local.props
+
+# Internal planning. Stays on disk, never published.
+ROADMAP.md
