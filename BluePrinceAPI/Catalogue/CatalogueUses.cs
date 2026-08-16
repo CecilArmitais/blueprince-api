@@ -39,6 +39,15 @@ namespace BluePrinceAPI.Catalogue
 
         private static readonly Dictionary<string, int> Counts = new Dictionary<string, int>();
         private static readonly HashSet<string> Sampled = new HashSet<string>();
+
+        /// <summary>
+        /// FSM template names, for the editor's template dropdown.
+        ///
+        /// Collected HERE rather than in the harvest because templates are ASSETS: nothing
+        /// is resident inside BasePlugin.Load(), so harvesting them there produced an empty
+        /// list every time. Scene loads are the first moment they exist.
+        /// </summary>
+        private static readonly SortedSet<string> TemplateNames = new SortedSet<string>();
         private static bool _loaded;
         private static int _samples;
 
@@ -85,7 +94,9 @@ namespace BluePrinceAPI.Catalogue
                 // depending on what this file's own namespace happens not to shadow.
                 foreach (var tpl in Resources.FindObjectsOfTypeAll<global::FsmTemplate>())
                 {
-                    if (tpl == null || tpl.fsm == null) continue;
+                    if (tpl == null) continue;
+                    if (!string.IsNullOrEmpty(tpl.name)) TemplateNames.Add(tpl.name);
+                    if (tpl.fsm == null) continue;
                     var states = tpl.fsm.States;
                     if (states == null) continue;
                     for (var i = 0; i < states.Length; i++) CountState(seen, states[i]);
@@ -177,6 +188,19 @@ namespace BluePrinceAPI.Catalogue
                         if (s2 > s1) Sampled.Add(line.Substring(s1 + 1, s2 - s1 - 1));
                         continue;
                     }
+                    if (line.IndexOf("\"templates\"", StringComparison.Ordinal) >= 0)
+                    {
+                        // One line, so it is read here rather than with a section flag.
+                        var open = line.IndexOf('[');
+                        var close = line.LastIndexOf(']');
+                        if (open >= 0 && close > open)
+                            foreach (var part in line.Substring(open + 1, close - open - 1).Split(','))
+                            {
+                                var q = part.Trim().Trim('"');
+                                if (q.Length > 0) TemplateNames.Add(q);
+                            }
+                        continue;
+                    }
                     if (line.IndexOf("\"uses\"", StringComparison.Ordinal) >= 0) { inUses = true; continue; }
                     if (!inUses) continue;
 
@@ -221,7 +245,21 @@ namespace BluePrinceAPI.Catalogue
                 firstScene = false;
                 sb.Append("    ").Append(Json.Str(s));
             }
-            sb.Append("\n  ],\n  \"uses\": {\n");
+            sb.Append("\n  ],\n");
+
+            // FSM template names, for the editor's template dropdown. They live in this
+            // file rather than the catalogue because they are ASSETS - not resident inside
+            // BasePlugin.Load(), so the harvest can only ever write an empty list. One
+            // line, which is what LoadExisting expects.
+            sb.Append("  \"templates\": [");
+            var firstTpl = true;
+            foreach (var n in TemplateNames)
+            {
+                if (!firstTpl) sb.Append(", ");
+                firstTpl = false;
+                sb.Append(Json.Str(n));
+            }
+            sb.Append("],\n  \"uses\": {\n");
 
             // One key per line, because LoadExisting reads it line by line.
             var first = true;

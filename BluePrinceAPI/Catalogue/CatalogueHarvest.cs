@@ -45,7 +45,17 @@ namespace BluePrinceAPI.Catalogue
         /// stamp, so bumping it forces a re-harvest on the next launch even when the game
         /// has not changed.
         /// </summary>
-        internal const int SchemaVersion = 3;
+        // 6: `templates` actually WRITTEN into fsm-uses.json. 5 moved the collection there
+        //    but the write was a scripted edit that silently did not match, so the field
+        //    was gathered and then dropped on the floor. Bumped because nothing else would
+        //    make the sampler walk again - every scene was already recorded as done.
+        // 5: `templates` moved to fsm-uses.json - see CatalogueHarvest, they are assets
+        //    and are not resident at Load() time.
+        // 4: `templates` restored. Bumped BECAUSE THE GATE WOULD OTHERWISE NOT NOTICE -
+        //    the game has not changed, so buildGUID and version still match and a catalogue
+        //    written by schema 3 would be treated as current forever. This is what the
+        //    schema field is for.
+        internal const int SchemaVersion = 6;
 
         internal const string FileName = "fsm-catalogue.json";
 
@@ -101,6 +111,19 @@ namespace BluePrinceAPI.Catalogue
             var sb = new StringBuilder(1 << 20);
             sb.Append("{\n");
             stamp.WriteTo(sb);
+
+            // FSM TEMPLATE NAMES ARE NOT HERE, and the attempt to put them here is worth
+            // recording. They were written from this method and came out as an EMPTY array
+            // every time: FsmTemplates are ASSETS, and nothing is loaded yet inside
+            // BasePlugin.Load().
+            //
+            // Phase 0 measured that all 87 ASSEMBLIES are visible this early, which is true
+            // and says nothing about assets. Reflection over types works because the
+            // metadata is in the binary; Resources.FindObjectsOfTypeAll finds only what is
+            // resident, and at load time that is nothing.
+            //
+            // So they are collected by CatalogueUses, which runs on scene loads for exactly
+            // that reason, and land in fsm-uses.json alongside the counts.
             sb.Append(",\n  \"actions\": {\n");
 
             // FILTER ON THE BASE TYPE AND NOTHING ELSE. An earlier draft of this plan
