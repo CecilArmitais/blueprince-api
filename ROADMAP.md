@@ -223,6 +223,48 @@ changes on every build, so it catches a patch that ships without moving the vers
 — which the version string cannot. Stamp file records the GUID, the version (for humans),
 and our own catalogue schema version, and any mismatch re-harvests.
 
+#### Staleness: the stamp travels with the artifact, NOT through the log
+
+The editor also needs to answer *"is what I have out of date?"* — and it must answer it
+**without launching the game**, which rules out asking the running process.
+
+> **Reading the answer out of `LogOutput.log` was considered and rejected.** There is one
+> log file, no rotation, and it carries only the current session — BepInEx rewrites it each
+> launch. One launch without the API present, or one crash, and the fact is gone. It also
+> records what the *last run said*, not what the catalogue was actually built from, and it
+> would mean parsing human-facing text for a machine decision.
+
+**Everything needed is readable off disk, and two of the three files are ones we already
+open.** Measured 2026-08-15:
+
+| fact | where | note |
+|---|---|---|
+| game version `1.1.10.25` | `globalgamemanagers` @ `0x788` | the file `GameSettingsSync` already parses |
+| Unity version `6000.0.58f2` | `globalgamemanagers` @ `0x30` | |
+| code identity | `GameAssembly.dll` size + mtime | 65,211,392 bytes, 2026-07-21 |
+
+> **`BLUE PRINCE.exe` is NOT a version source, though it looks like one.** Its `FileVersion`
+> is `6000.0.58.9625317` — the *Unity* version — and its mtime is 2026-04-29, three months
+> older than `GameAssembly.dll`. It does not move when the game patches. Checked precisely
+> because it was the obvious first choice.
+
+So: **the API records the stamp inside the catalogue's `_meta`**, and the editor compares it
+against what it reads off disk right now. No running game, no log, no text parsing, and the
+stamp cannot drift from the artifact because it lives inside it. `GameSettingsSync` gets the
+same treatment — record the `globalgamemanagers` size and mtime it synced from, warn when
+the current file differs.
+
+#### Two failure modes, reported differently
+
+The editor's first-run flow asks for the game directory, then syncs tags/layers and loads
+the catalogue. Those two do **not** fail together and should not be reported together:
+
+- **no game directory** — both fail; nothing can proceed.
+- **game directory, no catalogue** — tags and layers still sync fine, because that reads
+  `globalgamemanagers` directly and never needed the API. Only the action picker is
+  unavailable, which `BpFsmActions.Load` already degrades to honestly. The prompt should
+  say *"install and run the API once to enable the action picker"*, not present a wall.
+
 **Output goes to `<game>/BepInEx/plugins/BluePrinceAPI/fsm-catalogue.json`, and the editor
 already knows where that is.** `GameSettingsSync` stores the game root in `EditorPrefs`
 under `BluePrince.RoomTools.GameRoot`, so the package can find the harvested catalogue with
