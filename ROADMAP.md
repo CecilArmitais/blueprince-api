@@ -81,6 +81,122 @@ and validation.
 
 ## Next
 
+### Public reference release — scoped 2026-08-15, NOT STARTED
+
+**Goal: a public GitHub repo people can read, not a supported release.** No binaries, no
+install instructions promising support, no issue triage commitment. That framing keeps the
+scope small and lets the licence questions be answered once rather than per-feature.
+
+#### What ships and what does not
+
+The dividing line is **"is this a tool for authors, or is it how we found things out?"**
+
+| | ships | why |
+|---|---|---|
+| `BluePrinceAPI/` | **yes** | the thing a mod author links against |
+| `com.cecilarmitais.blueprince-roomtools` | **yes** | the authoring UI; useless to us alone |
+| `tests/jsontest` | **yes** | 75 checks is the best evidence the JSON layer is sound |
+| `docs/API-NOTES.md`, `FSM-SUPPORT.md` | **yes** | written for a consumer already |
+| `RoomLab/` | **no** | its own header calls it throwaway probes. A trimmed *example* consumer is worth writing later; the current file is a test rig, not a sample |
+| `bridge/` | **no**, and never in the same repo | GPL-3.0 (below), and it is an investigation tool, not an authoring one |
+| `research/`, `games/` | **no** | reverse-engineering notes on a commercial game |
+| `bpghidra/` | **no** — contains `GameAssembly.dll`, a copy of the game binary. Must never be committed anywhere |
+| `ROADMAP.md` | **trim or omit** | internal reasoning, half of it about our own errors |
+
+**One repo, two folders** (`api/`, `unity-package/`) rather than two repos, because
+`tests/jsontest` compiles files out of the Unity package by path and splitting them breaks
+that. UPM installs fine from a subfolder with `?path=`.
+
+#### Licences
+
+> **Bridge is GPL-3.0 and cannot be anything else.** It vendors UnityExplorer's
+> `UnityCrashPrevention` (GPL-3.0) and UniverseLib (LGPL-2.1, relicensed under §3). That is
+> already decided, documented in `bridge/src/Vendor/*/ATTRIBUTION.md`, and is the reason
+> Bridge must stay a separate repo — a shared repo would raise the question of whether the
+> API is a derivative work, and there is no reason to invite it.
+
+**Verified clean:** neither `BluePrinceAPI` nor the RoomTools package contains vendored or
+GPL-derived code. Their only dependencies are *references* — BepInEx and Il2CppInterop
+(both LGPL-2.1, linked not copied) and the game's own assemblies, which are never
+redistributed. So the licence is a free choice.
+
+**Proposed: MIT for both.** The API is a library other people's mods link against, and
+copyleft there would force every consuming mod to adopt it — actively hostile to the thing
+we want to happen. MIT is also what the modding ecosystem expects. Apache-2.0 is the
+alternative if an explicit patent grant is wanted; for a game mod that is ceremony.
+
+#### The one genuine landmine: `fsm-catalogue.json`
+
+It is **derived from PlayMaker**, a paid Unity Asset Store product. Their tooltip prose is
+already stripped and never shipped. What remains is 1749 type names, 10,342 field
+names/types, and their `ActionCategory` strings — extracted from HutongGames' assembly.
+
+**Recommendation: do not ship the catalogue. Ship the harvester.** Every user of this
+package owns Blue Prince and can generate the file from their own install in one command,
+which distributes no derived data at all. Three things make this cheap rather than painful:
+
+- `BpFsmActions.Load` already degrades honestly — it returns `false` with a reason and the
+  picker disappears rather than the inspector breaking.
+- `harvest-fsm-catalogue.cs.txt` and `derive-catalogue.py` are already the documented
+  route, and both are **ours**.
+- `catalogue-overrides.json` is entirely our own writing and ships regardless.
+
+The alternative — ship it and argue names are factual API surface, not creative expression
+— is probably defensible and is not a call to make casually. Generating locally avoids
+needing the argument.
+
+#### Before publishing, a scrub pass
+
+- `Directory.Build.props` and `deploy.ps1` carry `C:\Users\fako9\...` defaults. Both are
+  already overridable; the defaults leak a username. **No shippable source file contains
+  that path** — checked.
+- Game-derived constants (room names, FSM structures, magic numbers) are throughout the
+  API. That is ordinary interoperability information for a mod and stays, but it should be
+  a conscious decision rather than an oversight.
+
+### A general "run this function" action — scoped 2026-08-15, NOT STARTED
+
+Mod code cannot be reached by any stock PlayMaker action that resolves a type by NAME.
+`ReflectionUtils.GetGlobalType` is an `AppDomain.GetAssemblies()` sweep, and a
+`ClassInjector`-injected type is invisible to it — see `bridge/NOTES.md` #104. That rules
+out `CallStaticMethod` and `InvokeMethod` permanently.
+
+**Two routes, and the cheap one is not obviously worse.**
+
+*Route A — no new action.* `CallMethod` takes a Component **reference**, never resolves a
+type, and its `GetType().GetMethod(name)` step already succeeds against injected instance
+methods (verified). The missing link — getting the component into an `FsmObject` — is ours
+to close, since our importer initialises FSM variables. Constraints: instance methods only
+(statics are absent from the injected method table), everything through `FsmVar`.
+**Untested: whether `MethodInfo.Invoke` works across the interop boundary on an injected
+method.** The only live candidates were destructive, so it was not tried.
+
+*Route B — our own `FsmStateAction`.* Structurally viable: `FsmStateAction` is
+`abstract`, not sealed, public; `OnEnter` is virtual; and `FsmState.ActivateActions`
+dispatches through the action's own vtable (slot `0x338`) — the same mechanism that already
+makes an injected `Update` fire.
+
+> **Route B's real advantage is that it needs no il2cpp reflection at all.** The action
+> carries a key; the mod registers a handler in a MANAGED dictionary. Every constraint
+> above disappears — no name wall, statics fine, real delegates, no per-call reflection,
+> and a bad key fails in our code with an error we wrote.
+
+**One deploy settles both:** a harmless public *instance* method on `ScenePump` tests Route
+A's invocation, and a trivial injected `FsmStateAction` that logs in `OnEnter` tests Route
+B's dispatch.
+
+Three unverified risks for Route B, in likelihood order:
+
+1. **`ClassInjector` with a non-Unity base.** `MonoBehaviour` injection is well-trodden;
+   `FsmStateAction` is not. Most likely failure point.
+2. **Serialization.** Ours would be constructed directly by our importer, bypassing
+   `ActionData`. If PlayMaker ever calls `SaveActions` on that FSM, it probably will not
+   survive the round trip.
+3. **The catalogue cannot discover it.** The harvester enumerates il2cpp assemblies, and
+   injected types are neither enumerable nor name-resolvable — `Assembly.GetTypes()` on
+   `InjectedMonoTypes` *hard-crashes the process*. It would be a hand-authored row, which
+   is what `catalogue-overrides.json` now exists for.
+
 ### Queued 2026-08-10 — laid out by the author, not yet started
 
 Five items, in the order given. Items 1 and 3 are done; the rest have **not been scoped
