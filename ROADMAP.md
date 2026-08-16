@@ -1107,6 +1107,40 @@ uneditable.
 > default is 0, a valid index, so a folder left at the default would silently insert
 > whichever action sorted first.
 
+#### Phase 7 — two kinds of dead, marked as two different claims — ✅ BUILT 2026-08-15
+
+Asking which of Blue Prince's own actions are deprecated has a flat answer: **none carry
+`[Obsolete]`.** All 23 that do are stock legacy — `Movie*`, `Substance*`, `GUITexture*`,
+`GUIElement*`. But 9 of the game's 13 have no call sites, and saying so is useful.
+
+> **A counting bug surfaced on the way and had to be fixed first.** `uses` was harvested
+> by walking `PlayMakerFSM` only; `FsmTemplate` was opened for its NAME and never looked
+> inside. That hid **1104 action occurrences across 94 types**, and an action used only in
+> a reusable template read as 0 — indistinguishable from one nobody ever wrote. Templates
+> are call sites. Folding them in changed no membership (still 354 types used, templates
+> introduce none of their own) but deepened counts: `SendEvent` 20485 → 20583.
+>
+> It made no difference to the nine, which is the point of having checked rather than
+> assumed.
+
+**`deprecated` is a separate key from `obsolete` on purpose.** One is PlayMaker's
+attribute, harvested; the other is our judgement, hand-written in
+`catalogue-overrides.json` with its reason. Merging them would let our opinion masquerade
+as the vendor's — and since not one Blue Prince action carries `[Obsolete]`, every mark
+here would have been falsely attributed. The harness asserts the two sets never overlap.
+
+> **The label says "(unused)", not "(deprecated)".** What was measured is that nothing in
+> this game calls them, not that anyone retired them. The helper types they need —
+> `AddressableSceneLoader`, `AddressablePrefabLoader`, `PlayerData` — all still exist in
+> the build, so none is broken. And `Resources.FindObjectsOfTypeAll` sees loaded content
+> while this game streams rooms through Addressables; one of the nine is literally about
+> releasing them. The claim is "no call sites in what was resident", and the label should
+> not out-run it.
+>
+> `derive-catalogue.py` reports **CONTRADICTED** when a marked action turns out to have
+> uses, because every one of these rests on that single fact. Tested by marking
+> `SendEvent`. Deprecated entries sort last within their category, below the used ones.
+
 #### Explicitly not in scope
 
 - **Folding small categories into "Other".** Proposed and dropped. 30 categories hold

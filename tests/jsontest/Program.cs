@@ -363,6 +363,33 @@ static class Program
                 Expect("Common prefers Rewired over GetKeyDown",
                        hasRewired && !hasGetKeyDown, "");
 
+                // OUR deprecation marks, which are a different claim from PlayMaker's
+                // [Obsolete] and must never merge with it: not one Blue Prince action
+                // carries the attribute, so an implementation that conflated the two
+                // would silently attribute our judgement to the vendor.
+                var dep = 0; var depWithUses = 0; var depAlsoObsolete = 0; var noReason = 0;
+                foreach (var t in BpFsmActions.All)
+                {
+                    if (t.Deprecated == null) continue;
+                    dep++;
+                    if (t.Deprecated.Trim().Length == 0) noReason++;
+                    if (t.Uses > 0) depWithUses++;
+                    if (t.Obsolete) depAlsoObsolete++;
+                }
+                Expect("9 actions marked deprecated by us", dep == 9, dep.ToString());
+                Expect("every mark carries a reason", noReason == 0, noReason.ToString());
+                Expect("none of them is used - the claim rests on that",
+                       depWithUses == 0, depWithUses.ToString());
+                Expect("ours never overlaps PlayMaker's [Obsolete]",
+                       depAlsoObsolete == 0, depAlsoObsolete.ToString());
+
+                // Template call sites used to be invisible to `uses`, which would have
+                // made an action used only in a template look identical to a dead one.
+                // SendEvent gains exactly its 98 template occurrences.
+                Expect("template call sites are counted",
+                       BpFsmActions.All[0].Uses == 20583,
+                       BpFsmActions.All[0].Uses.ToString());
+
                 // Deprecated types stay pickable when the game already uses them: a
                 // document containing one must not become uneditable.
                 var obs = 0; var obsUsed = 0;
