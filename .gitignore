@@ -11,3 +11,6 @@ Local.props
 
 # Internal planning. Stays on disk, never published.
 ROADMAP.md
+
+# IDE state
+.idea/
