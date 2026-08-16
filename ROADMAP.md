@@ -289,6 +289,78 @@ zero extra configuration — exactly symmetric with how tags are pulled today.
    a normal Steam install, but the failure must be a clear log line and a working editor
    (no catalogue → no picker), never a crash.
 
+#### Implementation phases — PATH B chosen 2026-08-15
+
+Two orders were considered. **Publish-first** (scrub, publish reference-only, build the
+harvest later) was cheaper and was rejected: **the current harvest route runs through
+Bridge, which is not shipping**, so a published repo would contain an editor whose action
+picker no consumer could ever enable. Path B builds the harvest first and publishes
+something that works.
+
+Nothing in the scrub phase is undone by this ordering; it simply happens last.
+
+---
+
+**Phase 0 — one spike, before any design is committed.** Three measurements, one deploy:
+
+1. **How many assemblies are visible inside `BasePlugin.Load()`?** 87 are loaded once the
+   game is running. If `Load()` sees only `Assembly-CSharp`, the harvest moves to the first
+   `sceneLoaded` and everything downstream shifts. 26 catalogue entries live in
+   `ES3PlayMaker` and `Rewired.Integration.PlayMaker`, and a short harvest would look
+   entirely normal — this is the failure that must not be discovered later.
+2. **Wall-time of a full harvest in-process.** Decides whether it can run inline or must be
+   spread over frames via `ScenePump` — and decides the default of the config entry below.
+3. **Is `BepInEx/plugins/` writable?** The game installs under `Program Files (x86)`.
+   BepInEx writes its log there, so this is expected to pass; it is cheap to confirm and
+   expensive to assume.
+
+---
+
+**Phase 1 — the harvest moves into the plugin.**
+
+- Port `harvest-fsm-catalogue.cs.txt` to plugin code. It **emits the shipped shape
+  directly** — `sourceTooltip` is never written at any point, so PlayMaker's prose stops
+  existing on disk rather than being stripped from a file that held it.
+- `_meta` carries the stamp: `buildGUID`, game version, `GameAssembly.dll` size and mtime,
+  Unity version, our schema version, harvest timestamp.
+- Run-once gate compares that stamp and skips when it matches.
+- Output: `<game>/BepInEx/plugins/BluePrinceAPI/fsm-catalogue.json`.
+
+> **`uses` goes in its OWN file, not the catalogue.** They have different lifetimes: the
+> structure is fixed per game build, while `uses` accumulates as scenes load and would
+> otherwise mean rewriting 1.3 MB repeatedly. A small `fsm-uses.json` of name → count,
+> keeping the per-type maximum across sessions, converges toward our 12,036-FSM figures
+> without touching the catalogue. The editor merges the two at load.
+
+> **A player running someone else's room mod does not need any of this.** Gate it behind a
+> BepInEx config entry. Phase 0's timing decides the default: if the harvest is
+> milliseconds, default it on and let the run-once gate make it free; if it is seconds,
+> default it off and have the editor tell the author to enable it.
+
+---
+
+**Phase 2 — the editor consumes it, and our data stops being baked in.**
+
+- Locate the catalogue through the existing `BluePrince.RoomTools.GameRoot` `EditorPref`.
+- **Apply `catalogue-overrides.json` and the tooltips file AT LOAD**, rather than baking
+  them into the generated file. The plugin's output then contains nothing of ours: it is
+  pure game-derived fact, regenerable and disposable, and our writing becomes structurally
+  unloseable instead of protected by a check.
+- Staleness: compare `_meta` against the game version read from `globalgamemanagers` and
+  `GameAssembly.dll`'s size and mtime — no running game, no log.
+- First-run flow, with the two failure modes reported separately as above.
+- **`derive-catalogue.py` is deleted, not kept alongside.** Its merge-forward and
+  refuse-to-write machinery exists to protect data that will no longer live in the
+  generated file. Keeping both routes would be exactly the legacy path this project does
+  not carry.
+
+---
+
+**Phase 3 — scrub, licence, publish.** The section below, unchanged by the reordering.
+
+**Phase 4 — an example consumer.** A real sample mod, which is what `RoomLab` was never
+meant to be. Not a blocker for publishing.
+
 #### Before publishing, a scrub pass
 
 - `Directory.Build.props` and `deploy.ps1` carry `C:\Users\fako9\...` defaults. Both are
