@@ -301,18 +301,33 @@ Nothing in the scrub phase is undone by this ordering; it simply happens last.
 
 ---
 
-**Phase 0 — one spike, before any design is committed.** Three measurements, one deploy:
+**Phase 0 — ✅ MEASURED 2026-08-15. All three answers favour the simple design.**
 
-1. **How many assemblies are visible inside `BasePlugin.Load()`?** 87 are loaded once the
-   game is running. If `Load()` sees only `Assembly-CSharp`, the harvest moves to the first
-   `sceneLoaded` and everything downstream shifts. 26 catalogue entries live in
-   `ES3PlayMaker` and `Rewired.Integration.PlayMaker`, and a short harvest would look
-   entirely normal — this is the failure that must not be discovered later.
-2. **Wall-time of a full harvest in-process.** Decides whether it can run inline or must be
-   spread over frames via `ScenePump` — and decides the default of the config entry below.
-3. **Is `BepInEx/plugins/` writable?** The game installs under `Program Files (x86)`.
-   BepInEx writes its log there, so this is expected to pass; it is cheap to confirm and
-   expensive to assume.
+| question | answer |
+|---|---|
+| assemblies visible inside `Load()` | **87** — identical to first `sceneLoaded` and to mid-game |
+| the sweep at `Load()` | **1749 types, 1734 categorised, 23 obsolete, 10,342 fields, 8625 tooltips** — an exact match on all five figures |
+| wall-time | **342 ms** at `Load()`, 105 ms warm |
+| `BepInEx/plugins/BluePrinceAPI` writable under `Program Files (x86)` | **yes** |
+
+**So the harvest runs inline in `Load()`.** No frame-spreading, no deferral to a scene hook.
+And 342 ms one-time is cheap enough that **the config entry defaults ON** — the run-once
+gate means a player pays it at most once per game patch, and the log line explains it.
+
+> **A correction the spike caught.** This section previously said 26 catalogue entries "live
+> in `ES3PlayMaker` and `Rewired.Integration.PlayMaker`", and the spike duly looked for
+> assemblies by those names and found neither — while still finding all 1749 types. **Those
+> are namespaces, not assemblies.** The real distribution is `Assembly-CSharp` 1311,
+> `Assembly-CSharp-firstpass` 413 (which is where both Rewired and ES3 actually live),
+> `FurySdkProjectUtils` 22, `PlayMaker` 2, `ConditionalExpression` 1. Harmless because the
+> type count was the real check and it matched — but Phase 1 must filter on nothing but the
+> `FsmStateAction` base type, never on an assembly name.
+
+> **`InjectedMonoTypes` is not in `AppDomain.GetAssemblies()`** — confirmed at both
+> measurement points. A whole-domain sweep therefore never reaches the assembly whose
+> `GetTypes()` kills the process, so the harvest needs no special guard. It also explains
+> why name resolution never finds an injected type: the sweep never visits its assembly.
+> See `bridge/NOTES.md` #104.
 
 ---
 
