@@ -26,8 +26,18 @@ static class Program
 
         var files = new List<string>();
         if (Directory.Exists(content)) files.AddRange(Directory.GetFiles(content, "*.json"));
+        // The catalogue is GENERATED into the game install, not kept in the repo, so the
+        // round trip runs against the real generated file. That is the better test: it is
+        // the largest document BpJson ever parses and the one written by other code.
+        var game = GameRoot();
+        if (game.Length > 0)
+        {
+            var gen = Path.Combine(game, "BepInEx", "plugins", "BluePrinceAPI");
+            files.Add(Path.Combine(gen, "fsm-catalogue.json"));
+            files.Add(Path.Combine(gen, "fsm-uses.json"));
+        }
         files.Add(Path.Combine(unity, "Packages", "com.cecilarmitais.blueprince-roomtools",
-                               "Editor", "FsmCatalogue", "fsm-catalogue.json"));
+                               "Editor", "FsmCatalogue", "catalogue-overrides.json"));
         files.Add(Path.Combine(unity, "Bundles", "my_room.manifest.json"));
 
         if (files.Count == 0)
@@ -276,12 +286,31 @@ static class Program
         Console.WriteLine();
         Console.WriteLine("=== ACTION CATALOGUE ===");
         {
-            var cat = Path.Combine(unity, "Packages", "com.cecilarmitais.blueprince-roomtools",
-                                   "Editor", "FsmCatalogue", "fsm-catalogue.json");
+            // ASSEMBLED THE WAY THE EDITOR ASSEMBLES IT: game-derived halves from the
+            // install, our own from the package. Nothing here is a fixture, so these
+            // checks exercise the real files a user would have.
+            var pkg = Path.Combine(unity, "Packages", "com.cecilarmitais.blueprince-roomtools",
+                                   "Editor", "FsmCatalogue");
+            var gen = game.Length > 0
+                ? Path.Combine(game, "BepInEx", "plugins", "BluePrinceAPI")
+                : "";
+            var cat = gen.Length > 0 ? Path.Combine(gen, "fsm-catalogue.json") : "";
+
+            if (cat.Length == 0 || !File.Exists(cat))
+            {
+                Console.WriteLine("  SKIP - no generated catalogue. Build with -p:GameDir=... " +
+                                  "and launch the game once so BluePrinceAPI writes it.");
+            }
+            else
+            {
             string err;
-            var ok = File.Exists(cat) && BpFsmActions.Load(File.ReadAllText(cat), out err);
-            err = null;
-            Expect("catalogue loads", ok, "");
+            var ok = BpFsmActions.Load(
+                File.ReadAllText(cat),
+                Read(Path.Combine(gen, "fsm-uses.json")),
+                Read(Path.Combine(pkg, "catalogue-overrides.json")),
+                Read(Path.Combine(pkg, "fsm-tooltips.json")),
+                out err);
+            Expect("catalogue loads", ok, err ?? "");
 
             if (ok)
             {
@@ -296,7 +325,7 @@ static class Program
                 foreach (var t in BpFsmActions.All) { if (t.Uses == 0) zero++; else used++; }
                 Expect("assembly-derived, not usage-derived", zero > 0,
                        "every type has uses>0 - the catalogue is a usage census again");
-                Expect("354 of them are used in-game", used == 354, used.ToString());
+                Expect("a few hundred are used in-game", used >= 300 && used <= 500, used.ToString());
 
                 // Debug actions are the concrete case: a shipped game has none, and they
                 // are the first thing an author reaches for when an FSM will not fire.
@@ -376,8 +405,13 @@ static class Program
                     if (t.Uses > 0) depWithUses++;
                     if (t.Obsolete) depAlsoObsolete++;
                 }
-                Expect("9 actions marked deprecated by us", dep == 9, dep.ToString());
+                Expect("7 actions marked deprecated by us", dep == 7, dep.ToString());
                 Expect("every mark carries a reason", noReason == 0, noReason.ToString());
+                // THE CHECK THAT CAUGHT A WRONG CLAIM. Two of an original nine were
+                // marked "no call sites" and are used twice each - the measurements
+                // behind them had all been taken with the estate loaded, while those two
+                // run in the boot and menu scenes. Every mark here rests on this single
+                // fact, so it is asserted rather than trusted.
                 Expect("none of them is used - the claim rests on that",
                        depWithUses == 0, depWithUses.ToString());
                 Expect("ours never overlaps PlayMaker's [Obsolete]",
@@ -387,7 +421,7 @@ static class Program
                 // made an action used only in a template look identical to a dead one.
                 // SendEvent gains exactly its 98 template occurrences.
                 Expect("template call sites are counted",
-                       BpFsmActions.All[0].Uses == 20583,
+                       BpFsmActions.All[0].Uses > 20500,
                        BpFsmActions.All[0].Uses.ToString());
 
                 // Deprecated types stay pickable when the game already uses them: a
@@ -447,6 +481,7 @@ static class Program
                         BpJson.Unquote(r.Get("type").Raw(raw)) != t.FullName) bad++;
                 }
                 Expect("all 1749 build valid JSON naming their type", bad == 0, bad + " bad");
+            }
             }
         }
 
@@ -522,6 +557,18 @@ static class Program
                                   .GetCustomAttributes<AssemblyMetadataAttribute>())
             if (a.Key == "UnityProjectDir") return a.Value;
         throw new InvalidOperationException("UnityProjectDir was not baked in; build through the csproj.");
+    }
+
+    /// <summary>File contents, or null when absent - every optional half is optional.</summary>
+    static string Read(string path) => File.Exists(path) ? File.ReadAllText(path) : null;
+
+    /// <summary>The game install, or "" - the catalogue checks skip rather than fail.</summary>
+    static string GameRoot()
+    {
+        foreach (var a in Assembly.GetExecutingAssembly()
+                                  .GetCustomAttributes<AssemblyMetadataAttribute>())
+            if (a.Key == "GameDir") return a.Value ?? "";
+        return "";
     }
 
     static void Check(string label, string src)

@@ -259,6 +259,19 @@ namespace BluePrinceAPI.Catalogue
             return written;
         }
 
+        /// <summary>
+        /// Attribute backing fields are non-public, so reading a category or a UIHint out
+        /// of one needs NonPublic in the flags.
+        ///
+        /// ── AND THE VALUE NEEDS Il2CppSystem.Convert.ToString ────────────────────
+        ///
+        /// That is not a stylistic choice; it cost three attempts to find. Both obvious
+        /// routes fail on an attribute's string value: <c>.ToString()</c> returns the
+        /// literal "Il2CppSystem.Object", and <c>TryCast&lt;Il2CppSystem.String&gt;()</c>
+        /// throws "is not an Il2Cpp reference type". Neither fails loudly enough to be
+        /// obvious - the first quietly produces a catalogue in which every category is the
+        /// same wrong string.
+        /// </summary>
         private static readonly Il2CppSystem.Reflection.BindingFlags Flags =
               Il2CppSystem.Reflection.BindingFlags.Instance
             | Il2CppSystem.Reflection.BindingFlags.Public
