@@ -145,6 +145,60 @@ The alternative — ship it and argue names are factual API surface, not creativ
 — is probably defensible and is not a call to make casually. Generating locally avoids
 needing the argument.
 
+#### Self-harvesting on first launch — proposed 2026-08-15
+
+Rather than asking the author to run a Bridge snippet, **the plugin harvests its own
+catalogue the first time it runs against a given build.** That removes the last reason to
+distribute derived data and removes a manual step at the same time.
+
+> **Tags and layers do NOT belong in this.** `GameSettingsSync` reads the game's
+> `globalgamemanagers` straight off disk and needs no running process — it is already a
+> pure editor-side operation. Auto-running it is a separate and much easier change.
+> The catalogue is the only piece that genuinely needs the runtime, because attributes,
+> the type hierarchy and `IsAssignableFrom` are not readable from a static file.
+
+**Split by what each half needs.**
+
+| half | needs | when |
+|---|---|---|
+| structure — 1749 types, 10,342 fields, `category`, `obsolete` | il2cpp reflection only | `BasePlugin.Load()` |
+| `uses` counts | loaded scenes and prefab assets | accumulate on `sceneLoaded` |
+
+The structural half is ~95% of the value and needs no scene at all. `uses` only drives
+ordering *within* a category, and `BpFsmActions` already treats 0 as normal — so a
+catalogue harvested with poor `uses` data degrades to alphabetical ordering rather than
+breaking.
+
+**The run-once gate is `Application.buildGUID`**, not the version string. Measured:
+`buildGUID = 9292049d5cda416585495b0e520ff702` against `version = 1.1.10.25`. The GUID
+changes on every build, so it catches a patch that ships without moving the version string
+— which the version string cannot. Stamp file records the GUID, the version (for humans),
+and our own catalogue schema version, and any mismatch re-harvests.
+
+**Output goes to `<game>/BepInEx/plugins/BluePrinceAPI/fsm-catalogue.json`, and the editor
+already knows where that is.** `GameSettingsSync` stores the game root in `EditorPrefs`
+under `BluePrince.RoomTools.GameRoot`, so the package can find the harvested catalogue with
+zero extra configuration — exactly symmetric with how tags are pulled today.
+
+**Risks, in likelihood order:**
+
+1. **Are all 87 assemblies loaded at `Load()`?** In il2cpp every assembly is a metadata
+   partition of one `GameAssembly.dll`, so they should all be present — but that is
+   reasoning, not measurement, and 26 of the catalogue's entries live in `ES3PlayMaker` and
+   `Rewired.Integration.PlayMaker` rather than `Assembly-CSharp`. **Test before relying on
+   it**; fall back to the first `sceneLoaded` if the count is short.
+2. **Cost at startup.** 1749 types with per-field attribute reads produced a 1.7 MB dump
+   and is not instant. A one-time hitch on first launch is acceptable *if it is announced
+   in the log*; spreading it over frames via `ScenePump` is the fallback if it is worse
+   than expected.
+3. **`uses` will be lower than ours.** Our 12,036 FSMs were counted mid-game; a harvest at
+   the main menu sees far fewer. Keeping the per-type maximum across scene loads and
+   sessions converges over time. Expected behaviour, not a defect — say so in the file.
+4. **The install directory may not be writable.** Blue Prince lives under `Program Files
+   (x86)` by default. BepInEx already writes `LogOutput.log` there so it evidently works on
+   a normal Steam install, but the failure must be a clear log line and a working editor
+   (no catalogue → no picker), never a crash.
+
 #### Before publishing, a scrub pass
 
 - `Directory.Build.props` and `deploy.ps1` carry `C:\Users\fako9\...` defaults. Both are
