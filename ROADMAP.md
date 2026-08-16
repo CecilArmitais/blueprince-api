@@ -384,6 +384,35 @@ point** rather than stripped from a file that held it.
 
 ---
 
+**Phase 2 — ✅ BUILT 2026-08-15.** `BpCatalogueSource` assembles the catalogue from four
+files — two generated into the install, two shipped with the package and applied at load.
+`BpGameRoot` centralises the install folder, shared with `GameSettingsSync`, which had its
+own private copy. `BpCatalogueStatusGUI` draws the first-run flow above the tree.
+
+State machine verified in-editor by driving the `EditorPref` directly (original captured
+and restored, restore asserted): unset → `NoGameRoot` 0 types; a folder that exists but is
+not the game → `NoGameRoot`, because it is validated on containing `*_Data/globalgamemanagers`
+rather than on its name; real install → `Ok`, 1749 types. `Stale` and `ParseFailed` are not
+exercised — both would need a doctored catalogue, and both are a two-line comparison.
+
+`derive-catalogue.py`, the shipped `fsm-catalogue.json` and the Bridge-era
+`harvest-fsm-catalogue.cs.txt` are deleted. The extraction trap documented in the last of
+those — attribute strings need `Il2CppSystem.Convert.ToString`, and both obvious routes
+fail quietly — moved into `CatalogueHarvest` first.
+
+> **The harness caught a claim of mine that was wrong.** `none of them is used` failed with
+> 2: `BP_ActivateScene` and `BP_SceneLoaded` are used twice each. Every measurement behind
+> "no call sites" had been taken with `Mount Holly Estate` loaded, and those two run in the
+> boot and menu scenes. Actions named for scene activation being missed by a sample that
+> skipped the scene-activation path is the mistake that should have been anticipated.
+>
+> It surfaced only because the plugin's sampler covers every scene load. Re-probing live
+> mid-game still returns zero — the blind spot reproducing itself. Nine marks became seven,
+> and the same caveat now attaches to the "zero instances across 524,734 objects" figure
+> for `AddressableSceneLoader`, which was also mid-game.
+
+Original plan follows.
+
 **Phase 2 — the editor consumes it, and our data stops being baked in.**
 
 - Locate the catalogue through the existing `BluePrince.RoomTools.GameRoot` `EditorPref`.
