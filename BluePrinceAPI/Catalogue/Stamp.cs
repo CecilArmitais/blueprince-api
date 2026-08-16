@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Text;
 using UnityEngine;
 
@@ -13,7 +13,7 @@ namespace BluePrinceAPI.Catalogue
     /// the log. A sidecar can drift from the file it describes; the log is worse still,
     /// because BepInEx keeps one <c>LogOutput.log</c> with no rotation and rewrites it
     /// every launch — one run without this plugin and the fact is gone. Being first also
-    /// means the staleness check reads a couple of kilobytes rather than parsing 1.3 MB.
+    /// means the staleness check reads a couple of kilobytes rather than parsing ~900 KB.
     ///
     /// ── WHAT IDENTIFIES A BUILD ──────────────────────────────────────────────────
     ///
@@ -88,7 +88,8 @@ namespace BluePrinceAPI.Catalogue
         /// Does the file at <paramref name="path"/> already carry this stamp?
         ///
         /// Reads only the head. ANY doubt returns false and costs a re-harvest, which is
-        /// 342 ms — far cheaper than the failure in the other direction, where a stale
+        /// a few hundred milliseconds — far cheaper than the failure in the other direction,
+        /// where a stale
         /// catalogue describes a build the player is no longer running and nothing says so.
         /// </summary>
         internal static bool MatchesHeadOf(string path, Stamp current)

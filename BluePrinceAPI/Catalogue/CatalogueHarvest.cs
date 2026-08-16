@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Diagnostics;
 using System.Text;
 using BepInEx.Logging;
@@ -28,15 +28,19 @@ namespace BluePrinceAPI.Catalogue
     ///
     /// `uses` is NOT here either. It has a different lifetime — the structure is fixed for
     /// a given game build, while usage counts accumulate as scenes load — and folding it in
-    /// would mean rewriting 1.3 MB every time. See <see cref="CatalogueUses"/>.
+    /// would mean rewriting the whole ~900 KB file every time. See <see cref="CatalogueUses"/>.
     ///
     /// ── MEASURED, 2026-08-15 (Phase 0 spike) ─────────────────────────────────────
     ///
     /// Inside <c>BasePlugin.Load()</c> all 87 assemblies are already visible and the sweep
     /// returns its full result — 1749 types, 1734 categorised, 23 obsolete, 10,342 fields
-    /// — identical to the same sweep run mid-game. It takes 342 ms cold. That is why this
-    /// runs inline at load rather than being deferred to a scene hook or spread over
-    /// frames.
+    /// — identical to the same sweep run mid-game. The sweep itself is 342 ms; a full
+    /// harvest including writing the file has measured 350-620 ms. That is why this runs
+    /// inline at load rather than being deferred to a scene hook or spread over frames.
+    ///
+    /// TEMPLATE NAMES ARE NOT HERE. They are assets, and nothing is resident this early -
+    /// harvesting them from Load() produced an empty list every time. CatalogueUses
+    /// collects them on scene loads instead.
     /// </summary>
     internal static class CatalogueHarvest
     {

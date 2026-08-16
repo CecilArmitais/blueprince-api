@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Text;
@@ -13,8 +13,8 @@ namespace BluePrinceAPI.Catalogue
     /// ── A SEPARATE FILE FROM THE CATALOGUE, ON PURPOSE ───────────────────────────
     ///
     /// The catalogue is fixed for a game build. This is an OBSERVATION that improves as
-    /// more of the game loads, so folding it in would mean rewriting 1.3 MB every sample.
-    /// The editor merges the two at load.
+    /// more of the game loads, so folding it in would mean rewriting the whole ~900 KB
+    /// catalogue every sample. The editor merges the two at load.
     ///
     /// The editor orders each category by these counts, so the file only ever makes the
     /// action picker better-sorted. Missing or thin, everything sorts alphabetically -
@@ -57,7 +57,7 @@ namespace BluePrinceAPI.Catalogue
         /// ── WHY THE ONCE-PER-SCENE GUARD IS NOT AN OPTIMISATION ──────────────────
         ///
         /// Measured on the first run: 3 ms in `Initialize`, 11 ms in `Main Menu`, and
-        /// **645 ms in `Mount Holly Estate`**. That scene reloads on EVERY DAY
+        /// **about 650 ms in `Mount Holly Estate`**. That scene reloads on EVERY DAY
         /// TRANSITION, and the cost is the walk itself — 12,000-odd FSMs — not the write,
         /// so it is paid again whether or not anything new is found. Sampling it once per
         /// session turns a recurring hitch into a single one.
@@ -115,8 +115,8 @@ namespace BluePrinceAPI.Catalogue
 
                 // WRITTEN EVEN WHEN NOTHING GREW. The file records which scenes have been
                 // walked for this build, and that fact is the expensive one: the estate
-                // sample costs 646 ms and found nothing new on its second session, having
-                // paid full price to learn that. Persisting "already sampled" is what makes
+                // sample costs about 650 ms and found nothing new on its second
+                // session, having paid full price to learn that. Persisting "already sampled" is what makes
                 // it free from then on, so a zero-growth result still has to be saved.
                 Write();
                 log.LogInfo($"FSM usage sample {_samples} ('{sceneName}'): " +

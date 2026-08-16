@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using BepInEx;
 using BepInEx.Logging;
 using BepInEx.Unity.IL2CPP;
@@ -74,16 +74,16 @@ namespace BluePrinceAPI
                     "exist at sceneLoaded, which on a real save load it does not.");
             }
 
-            // AUTHORING DATA FOR THE UNITY PACKAGE. Default ON because it is measured at
-            // 342 ms and then never runs again for that build - the run-once gate makes it
-            // free thereafter. Someone who installed this only to play a room mod can turn
-            // it off and lose nothing they would ever have opened.
+            // AUTHORING DATA FOR THE UNITY PACKAGE. Default ON because it costs a few
+            // hundred milliseconds once per game build and nothing thereafter - the
+            // run-once gate sees to that. Someone who installed this only to PLAY a room
+            // mod can turn it off and lose nothing they would ever have opened.
             _harvestCatalogue = Config.Bind(
                 "Authoring", "HarvestCatalogue", true,
                 "Write the FSM action catalogue this install's data produces, for the Unity " +
-                "Room Tools package to read. Runs once per game build (about 340 ms) and is " +
-                "only needed if you AUTHOR rooms. Playing rooms someone else made does not " +
-                "need it.");
+                "Room Tools package to read. Runs once per game build, in well under a second, " +
+                "and is only needed if you AUTHOR rooms. Playing rooms someone else made does " +
+                "not need it.");
 
             if (_harvestCatalogue.Value) Catalogue.CatalogueHarvest.RunIfNeeded(Log);
 
