@@ -9,7 +9,9 @@ riderModule.iml
 # Per-machine paths. See Directory.Build.props.
 Local.props
 
-# Internal planning. Stays on disk, never published.
+# Internal planning. MOVED to the blueprince-private repository on 2026-08-21 -
+# ignoring it here kept it out of version control as well as off GitHub. Kept as a
+# guard, so a stray copy reappearing at this path is still never published.
 ROADMAP.md
 
 # IDE state
