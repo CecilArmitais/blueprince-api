@@ -163,6 +163,65 @@ static class Program
                "{\n  \"a\": [\n    2,\n    99\n  ]\n}");
 
         Console.WriteLine();
+        Console.WriteLine("=== REORDERING ===");
+        //
+        // For `actions` the array order IS the execution order, so a move is a behaviour
+        // change and has to be exact. The property throughout: every element keeps its own
+        // text byte for byte - only order, and the punctuation between elements, may differ.
+
+        Struct("move first to last", arr, r => r.Get("a").Move(0, 2),
+               "{\n  \"a\": [\n    2,\n    3,\n    1\n  ]\n}");
+        Struct("move last to first", arr, r => r.Get("a").Move(2, 0),
+               "{\n  \"a\": [\n    3,\n    1,\n    2\n  ]\n}");
+        Struct("swap adjacent", arr, r => r.Get("a").Move(1, 0),
+               "{\n  \"a\": [\n    2,\n    1,\n    3\n  ]\n}");
+
+        // A move that lands where it started must not even mark the container dirty -
+        // otherwise Write rebuilds it, and a rebuild is what reflows layout.
+        Struct("move to the same index changes nothing", arr, r => r.Get("a").Move(1, 1), arr);
+        Struct("a move and its undo leave the source alone", arr,
+               r => { var a = r.Get("a"); a.Move(0, 2); a.Move(2, 0); }, arr);
+
+        // Moves compose against the CURRENT order, not the original.
+        Struct("two moves compose", arr,
+               r => { var a = r.Get("a"); a.Move(0, 2); a.Move(0, 1); },
+               "{\n  \"a\": [\n    3,\n    2,\n    1\n  ]\n}");
+
+        Struct("single-line array stays single-line when reordered", "{\"a\": [1, 2]}",
+               r => r.Get("a").Move(0, 1), "{\"a\": [2, 1]}");
+
+        Struct("object members reorder with their keys", "{\n  \"a\": 1,\n  \"b\": 2\n}",
+               r => r.Move(0, 1), "{\n  \"b\": 2,\n  \"a\": 1\n}");
+
+        // A value edit on a sibling must survive the reorder - the failure this guards is
+        // a rebuild that re-emits children from source and discards pending edits.
+        Struct("move alongside an edited sibling", arr,
+               r => { var a = r.Get("a"); a.Children[0].Edit = "99"; a.Move(2, 0); },
+               "{\n  \"a\": [\n    3,\n    99,\n    2\n  ]\n}");
+
+        // Structural edits compose with a move.
+        Struct("move then remove", arr,
+               r => { var a = r.Get("a"); a.Move(0, 2); a.RemoveAt(1); },
+               "{\n  \"a\": [\n    3,\n    1\n  ]\n}");
+        Struct("move then insert", arr,
+               r => { var a = r.Get("a"); a.Move(2, 0); a.Insert(3, "4"); },
+               "{\n  \"a\": [\n    3,\n    1,\n    2,\n    4\n  ]\n}");
+
+        // Out of range is refused rather than clamped: a silently clamped move puts an
+        // action somewhere the author did not ask for, and the FSM still runs.
+        {
+            string e;
+            var r = BpJson.Parse(arr, out e);
+            var threw = false;
+            try { r.Get("a").Move(0, 3); } catch (ArgumentOutOfRangeException) { threw = true; }
+            Expect("a move past the end is refused", threw, "no exception");
+            threw = false;
+            try { r.Get("a").Move(-1, 0); } catch (ArgumentOutOfRangeException) { threw = true; }
+            Expect("a negative source is refused", threw, "no exception");
+            Expect("a refused move leaves the document alone", BpJson.Write(arr, r) == arr, "");
+        }
+
+        Console.WriteLine();
         Console.WriteLine("=== STRUCTURAL EDIT ON A REAL DOCUMENT ===");
         {
             var f = Path.Combine(content, "example_items_fsm.json");
